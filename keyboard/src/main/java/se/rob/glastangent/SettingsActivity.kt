@@ -37,7 +37,7 @@ class SettingsActivity : Activity() {
         setContentView(ScrollView(this).apply { setBackgroundColor(bg); addView(list) })
 
         list.addView(label("Glastangent", 32f, fg))
-        list.addView(label("Ditt eget tangentbord. Ingen internetbehörighet – inget du skriver lämnar telefonen.", 14f, fg2).apply { setPadding(0, dp(6f), 0, dp(16f)) })
+        list.addView(label("Ditt eget tangentbord med glas, delat läge och Gemini.", 14f, fg2).apply { setPadding(0, dp(6f), 0, dp(16f)) })
 
         card("Kom igång") { c ->
             status1 = label("", 15f, fg); status2 = label("", 15f, fg)
@@ -64,6 +64,41 @@ class SettingsActivity : Activity() {
             c.addView(EditText(this).apply { hint = "Skriv något här…"; setTextColor(fg); setHintTextColor(fg2) })
         }
 
+        card("Gemini") { c ->
+            c.addView(label("Tryck på gnistan i verktygsraden. Gemini läser texten i fältet, din markering eller urklippet och kan förbättra, rätta, korta, översätta, föreslå svar m.m. Knappen Skärmen öppnar Gemini i Android för frågor om det som syns på skärmen.", 14f, fg2))
+            c.addView(label("Din Gemini-nyckel (gratis):", 15f, fg).apply { setPadding(0, dp(12f), 0, 0) })
+            c.addView(EditText(this).apply {
+                setText(Prefs.geminiKey(this@SettingsActivity)); hint = "Klistra in API-nyckeln"
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                setTextColor(fg); setHintTextColor(fg2); isSingleLine = true
+                addTextChangedListener(object : android.text.TextWatcher {
+                    override fun afterTextChanged(e: android.text.Editable?) { Prefs.setGeminiKey(this@SettingsActivity, e?.toString() ?: "") }
+                    override fun beforeTextChanged(a: CharSequence?, b: Int, c2: Int, d2: Int) {}
+                    override fun onTextChanged(a: CharSequence?, b: Int, c2: Int, d2: Int) {}
+                })
+            })
+            c.addView(button("Skaffa gratis nyckel") {
+                try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://aistudio.google.com/apikey"))) } catch (_: Exception) { }
+            })
+            c.addView(label("Modell:", 15f, fg).apply { setPadding(0, dp(10f), 0, 0) })
+            c.addView(EditText(this).apply {
+                setText(Prefs.geminiModel(this@SettingsActivity)); isSingleLine = true; setTextColor(fg)
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                addTextChangedListener(object : android.text.TextWatcher {
+                    override fun afterTextChanged(e: android.text.Editable?) { Prefs.setGeminiModel(this@SettingsActivity, e?.toString() ?: "") }
+                    override fun beforeTextChanged(a: CharSequence?, b: Int, c2: Int, d2: Int) {}
+                    override fun onTextChanged(a: CharSequence?, b: Int, c2: Int, d2: Int) {}
+                })
+            })
+            c.addView(switch("Visa Gemini-knappen", Prefs.geminiButton(this)) { Prefs.setGeminiButton(this, it); preview.showGemini = it })
+            c.addView(label("Integritet: Glastangent använder internet bara när du själv trycker på en Gemini-åtgärd. Då skickas bara den valda texten till Googles Gemini-tjänst. Allt annat du skriver stannar i telefonen. I lösenordsfält visas ingen Gemini-knapp.", 13f, fg2).apply { setPadding(0, dp(8f), 0, 0) })
+        }
+
+        card("Delat tangentbord") { c ->
+            c.addView(label("Lägg båda tummarna mitt på tangentbordet och dra isär – halvorna följer tummarna tills du släpper. Dra ihop för att göra det helt igen.", 14f, fg2))
+            c.addView(button("Gör helt igen") { Prefs.setSplit(this, 0f); recreate() })
+        }
+
         card("Inställningar") { c ->
             c.addView(switch("Sifferrad överst", Prefs.numberRow(this)) { Prefs.setNumberRow(this, it); refreshPreview() })
             c.addView(switch("Ordförslag", Prefs.suggest(this)) { Prefs.setSuggest(this, it) })
@@ -82,7 +117,7 @@ class SettingsActivity : Activity() {
                 .apply { (layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(12f) })
         }
 
-        list.addView(label("Tips: håll inne mellanslag för att byta tangentbord, dra på mellanslag för att flytta markören, håll inne en bokstav för accenter och siffror. Paletten i verktygsraden byter tema direkt.", 13f, fg2)
+        list.addView(label("Tips: dra isär tangentbordet med två tummar för att dela det. Håll inne mellanslag för att byta tangentbord, dra på mellanslag för att flytta markören, håll inne en bokstav för accenter och siffror. Paletten i verktygsraden byter tema direkt.", 13f, fg2)
             .apply { setPadding(dp(4f), dp(8f), dp(4f), 0) })
     }
 
@@ -143,7 +178,13 @@ class SettingsActivity : Activity() {
             override fun onPickIme() {}
             override fun onModeChanged() {}
             override fun feedback(strong: Boolean) {}
+            override fun onGemini() { preview.openGemini(listOf("Exempel" to "hej! vill du ses imorgon kanske vid sex, jag kan ta med fika")) }
+            override fun geminiRun(action: Gemini.Action, text: String) { Gemini.run(this@SettingsActivity, action, text) { r, e -> preview.geminiResult(r, e) } }
+            override fun geminiApply(text: String, replace: Boolean, source: Int) {}
+            override fun geminiCopy(text: String) {}
+            override fun geminiScreen() {}
         })
+        preview.drawBg = true
         preview.suggestions = listOf("Hej", "Hejsan", "Hallå")
         kbBox.addView(preview, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         frame.addView(kbBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { topMargin = dp(110f) })

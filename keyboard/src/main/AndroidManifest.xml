@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- No INTERNET permission: nothing you type can leave the phone. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Only used when you press a Gemini action: then the chosen text goes to Google's Gemini API. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:label="Glastangent"
@@ -14,7 +15,8 @@
             android:name=".GlassIME"
             android:label="Glastangent"
             android:exported="true"
-            android:permission="android.permission.BIND_INPUT_METHOD">
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:theme="@style/ImeTheme">
             <intent-filter>
                 <action android:name="android.view.InputMethod" />
             </intent-filter>

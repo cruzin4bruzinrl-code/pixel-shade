@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- windowIsTranslucent is what lets Window.setBackgroundBlurRadius actually blur (DecorView checks it). -->
+    <style name="ImeTheme" parent="@android:style/Theme.DeviceDefault.InputMethod">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+</resources>

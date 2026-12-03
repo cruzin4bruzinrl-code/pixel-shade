@@ -51,10 +51,10 @@ object Themes {
                 0xFF8AB4F8.toInt(), 0xFF202124.toInt(), 0x33FFFFFF, 0xFF5F6368.toInt(), Color.WHITE, 0xFF9AA0A6.toInt(), 0, 0, 8f, true)
             BLACK -> KbTheme(Color.BLACK, 0xFF1C1C1E.toInt(), 0xFF2C2C2E.toInt(), Color.WHITE, Color.WHITE,
                 0xFF8AB4F8.toInt(), Color.BLACK, 0x33FFFFFF, 0xFF3A3A3C.toInt(), Color.WHITE, 0xFF8E8E93.toInt(), 0, 0, 8f, true)
-            FROSTED -> if (n) KbTheme(Color.BLACK.alpha(110), Color.WHITE.alpha(40), Color.WHITE.alpha(20), Color.WHITE, Color.WHITE,
-                    a1_200.alpha(225), a1_800, Color.WHITE.alpha(50), 0xFF3A3A3C.toInt().alpha(235), Color.WHITE, Color.WHITE.alpha(150), 48, 1, 12f, true)
-                else KbTheme(Color.WHITE.alpha(80), Color.WHITE.alpha(155), Color.WHITE.alpha(85), 0xFF1C1C1E.toInt(), 0xFF1C1C1E.toInt(),
-                    a1_600.alpha(225), Color.WHITE, Color.BLACK.alpha(28), Color.WHITE.alpha(240), 0xFF1C1C1E.toInt(), 0xFF1C1C1E.toInt().alpha(140), 48, 1, 12f, false)
+            FROSTED -> if (n) KbTheme(0xFF1E1E20.toInt().alpha(150), Color.WHITE.alpha(30), Color.WHITE.alpha(16), Color.WHITE, Color.WHITE,
+                    a1_200.alpha(225), a1_800, Color.WHITE.alpha(45), 0xFF3A3A3C.toInt().alpha(240), Color.WHITE, Color.WHITE.alpha(140), 80, 1, 14f, true)
+                else KbTheme(Color.WHITE.alpha(135), Color.WHITE.alpha(150), Color.WHITE.alpha(90), 0xFF1C1C1E.toInt(), 0xFF1C1C1E.toInt(),
+                    a1_600.alpha(225), Color.WHITE, Color.BLACK.alpha(22), Color.WHITE.alpha(245), 0xFF1C1C1E.toInt(), 0xFF1C1C1E.toInt().alpha(130), 80, 1, 14f, false)
             LIQUID -> if (n) KbTheme(Color.BLACK.alpha(45), Color.WHITE.alpha(24), Color.WHITE.alpha(12), Color.WHITE, Color.WHITE,
                     a1_200.alpha(190), a1_800, Color.WHITE.alpha(45), 0xFF2C2C2E.toInt().alpha(230), Color.WHITE, Color.WHITE.alpha(150), 8, 2, 14f, true)
                 else KbTheme(Color.WHITE.alpha(28), Color.WHITE.alpha(55), Color.WHITE.alpha(28), 0xFF111111.toInt(), 0xFF111111.toInt(),
@@ -69,3 +69,15 @@ object Themes {
             t.hint, 0, t.glass, t.radiusDp, t.dark)
     }
 }
+
+fun lerpColor(a: Int, b: Int, f: Float): Int {
+    fun ch(s: Int) = (((a ushr s) and 255) + (((b ushr s) and 255) - ((a ushr s) and 255)) * f).toInt().coerceIn(0, 255) shl s
+    return ch(24) or ch(16) or ch(8) or ch(0)
+}
+
+/** Colour crossfade between two themes (theme switches never jump). */
+fun KbTheme.lerp(o: KbTheme, f: Float): KbTheme = if (f >= 1f) o else KbTheme(
+    lerpColor(bg, o.bg, f), lerpColor(key, o.key, f), lerpColor(mod, o.mod, f), lerpColor(text, o.text, f),
+    lerpColor(modText, o.modText, f), lerpColor(accent, o.accent, f), lerpColor(accentText, o.accentText, f),
+    lerpColor(pressed, o.pressed, f), lerpColor(popup, o.popup, f), lerpColor(popupText, o.popupText, f),
+    lerpColor(hint, o.hint, f), o.blurDp, if (f < 0.5f) glass else o.glass, radiusDp + (o.radiusDp - radiusDp) * f, o.dark)

@@ -34,6 +34,8 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     private val blurListener = Consumer<Boolean> { applyTheme() }
 
     override fun onCreate() {
+        // Translucent window theme: without windowIsTranslucent Android silently ignores the background blur.
+        setTheme(R.style.ImeTheme)
         super.onCreate()
         dict = Dict.get(this)
         try { wm.addCrossWindowBlurEnabledListener(mainExecutor, blurListener) } catch (_: Exception) { }
@@ -61,14 +63,28 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     private fun blurOk() = try { wm.isCrossWindowBlurEnabled } catch (_: Exception) { false }
 
-    /** Window-level setup: translucent IME window + real background blur of the app behind it. */
+    private val winBg = ColorDrawable(Color.TRANSPARENT)
+    private var bgAnim: android.animation.ValueAnimator? = null
+
+    /** Window-level setup: translucent IME window, tint behind keys and nav bar, real background blur. */
     private fun applyTheme() {
         val t = Themes.get(this, Prefs.theme(this), blurOk())
         kv?.theme = t
         kv?.showPopups = Prefs.popup(this)
+        kv?.showGemini = Prefs.geminiButton(this)
         val w = window?.window ?: return
         w.setFormat(PixelFormat.TRANSLUCENT)
-        w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        if (w.decorView.background !== winBg) { winBg.color = t.bg; w.setBackgroundDrawable(winBg) }
+        // tint crossfades with the keys when the theme changes
+        val from = winBg.color
+        if (from != t.bg) {
+            bgAnim?.cancel()
+            bgAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 280
+                addUpdateListener { winBg.color = lerpColor(from, t.bg, it.animatedValue as Float) }
+                start()
+            }
+        }
         w.navigationBarColor = Color.TRANSPARENT
         w.isNavigationBarContrastEnforced = false
         val r = if (t.blurDp > 0 && blurOk()) (t.blurDp * resources.displayMetrics.density).toInt() else 0
@@ -106,7 +122,9 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         v.hasClip = clipText() != null
         autoSpace = false
         applyTheme()
+        v.showGemini = Prefs.geminiButton(this) && !password && !numPassword
         v.relayout()
+        if (!restarting) v.playEnter()
         updateShift(); updateSuggestions()
     }
 
@@ -114,6 +132,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         super.onFinishInputView(finishingInput)
         dict.save()
         kv?.suggestions = emptyList()
+        if (kv?.mode == KeyboardView.Mode.GEMINI) kv?.mode = KeyboardView.Mode.LETTERS
     }
 
     override fun onUpdateSelection(os: Int, oe: Int, ns: Int, ne: Int, cs: Int, ce: Int) {
@@ -264,6 +283,57 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     override fun onPickIme() { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
 
     override fun onModeChanged() { updateShift(); updateSuggestions() }
+
+    // ---- Gemini ------------------------------------------------------------------------------
+    private var geminiSel = false
+    private var geminiSources: List<Pair<String, String>> = emptyList()
+
+    override fun onGemini() {
+        val ic = currentInputConnection
+        val list = ArrayList<Pair<String, String>>()
+        val sel = ic?.getSelectedText(0)?.toString()
+        geminiSel = !sel.isNullOrBlank()
+        if (!sel.isNullOrBlank()) list += "Markering" to sel
+        val field = fieldText()
+        if (!field.isNullOrBlank() && field != sel) list += "Fältet" to field
+        clipText()?.takeIf { it.isNotBlank() }?.let { list += "Urklipp" to it }
+        geminiSources = list
+        kv?.openGemini(list)
+    }
+
+    private fun fieldText(): String? {
+        val ic = currentInputConnection ?: return null
+        ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest().apply { hintMaxChars = 8000 }, 0)?.text?.toString()
+            ?.let { return it }
+        val b = ic.getTextBeforeCursor(4000, 0)?.toString() ?: ""
+        val a = ic.getTextAfterCursor(4000, 0)?.toString() ?: ""
+        return b + a
+    }
+
+    override fun geminiRun(action: Gemini.Action, text: String) {
+        Gemini.run(this, action, text) { r, e -> kv?.geminiResult(r, e) }
+    }
+
+    override fun geminiApply(text: String, replace: Boolean, source: Int) {
+        val ic = currentInputConnection ?: return
+        ic.beginBatchEdit()
+        if (replace && geminiSources.getOrNull(source)?.first == "Fältet") ic.performContextMenuAction(android.R.id.selectAll)
+        ic.commitText(text, 1)
+        ic.endBatchEdit()
+    }
+
+    override fun geminiCopy(text: String) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Gemini", text))
+    }
+
+    override fun geminiScreen() {
+        // The keyboard may not read the rest of the screen; Android's assistant (Gemini) can.
+        requestHideSelf(0)
+        try { startActivity(Intent(Intent.ACTION_ASSIST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (_: Exception) {
+            try { startActivity(Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { }
+        }
+    }
 
     override fun feedback(strong: Boolean) {
         if (!Prefs.haptic(this)) return

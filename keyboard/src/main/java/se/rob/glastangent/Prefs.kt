@@ -22,6 +22,16 @@ object Prefs {
     /** 0 low, 1 normal, 2 high */
     fun height(c: Context) = sp(c).getInt("height", 1)
     fun setHeight(c: Context, v: Int) = sp(c).edit().putInt("height", v).apply()
+    /** Split keyboard gap as a fraction of the width (0 = whole). */
+    fun split(c: Context) = sp(c).getFloat("split", 0f)
+    fun setSplit(c: Context, v: Float) = sp(c).edit().putFloat("split", v).apply()
+    fun geminiKey(c: Context) = sp(c).getString("geminiKey", "")!!.trim()
+    fun setGeminiKey(c: Context, v: String) = sp(c).edit().putString("geminiKey", v.trim()).apply()
+    fun geminiModel(c: Context) = sp(c).getString("geminiModel", "")!!.trim().ifEmpty { "gemini-flash-lite-latest" }
+    fun setGeminiModel(c: Context, v: String) = sp(c).edit().putString("geminiModel", v.trim()).apply()
+    fun geminiButton(c: Context) = b(c, "geminiButton", true)
+    fun setGeminiButton(c: Context, v: Boolean) = setB(c, "geminiButton", v)
+
     fun recents(c: Context): List<String> = sp(c).getString("recents", "")!!.split('\u0001').filter { it.isNotEmpty() }
     fun addRecent(c: Context, e: String) {
         val l = (listOf(e) + recents(c).filter { it != e }).take(32)
