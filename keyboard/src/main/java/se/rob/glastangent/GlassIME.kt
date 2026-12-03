@@ -38,6 +38,12 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         setTheme(R.style.ImeTheme)
         super.onCreate()
         dict = Dict.get(this)
+        Crash.install(this)
+        Pal.refresh(this)
+        try {
+            android.app.WallpaperManager.getInstance(this).addOnColorsChangedListener({ _, _ -> Pal.refresh(this); applyTheme() },
+                android.os.Handler(mainLooper))
+        } catch (_: Exception) { }
         try { wm.addCrossWindowBlurEnabledListener(mainExecutor, blurListener) } catch (_: Exception) { }
     }
 
@@ -99,6 +105,8 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun onStartInputView(ei: EditorInfo, restarting: Boolean) {
         super.onStartInputView(ei, restarting)
+        Pal.refresh(this)
+        if (kv == null) setInputView(onCreateInputView())
         info = ei
         val v = kv ?: return
         val cls = ei.inputType and InputType.TYPE_MASK_CLASS
@@ -124,6 +132,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         applyTheme()
         v.showGemini = Prefs.geminiButton(this) && !password && !numPassword
         v.relayout()
+        v.resetTransient()
         if (!restarting) v.playEnter()
         updateShift(); updateSuggestions()
     }
@@ -324,6 +333,12 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun geminiCopy(text: String) {
         getSystemService(ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Gemini", text))
+    }
+
+    override fun geminiTranslateScreen(lang: String) {
+        requestHideSelf(0)
+        try { startActivity(Intent(this, ScreenTranslateActivity::class.java).putExtra("lang", lang).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (e: Exception) { Crash.log(this, "translateScreen", e) }
     }
 
     override fun geminiScreen() {

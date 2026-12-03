@@ -4,6 +4,9 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Only used when you press a Gemini action: then the chosen text goes to Google's Gemini API. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Screen translation: one frame via Android's screen-share dialog, then stopped. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <application
         android:label="Glastangent"
@@ -33,5 +36,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".ScreenTranslateActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="se.rob.glastangent.translate"
+            android:launchMode="singleTask"
+            android:theme="@style/TranslateTheme" />
+
+        <service
+            android:name=".CaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>

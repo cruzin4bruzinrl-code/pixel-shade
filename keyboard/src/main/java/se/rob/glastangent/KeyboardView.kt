@@ -48,6 +48,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fun geminiApply(text: String, replace: Boolean, source: Int)
         fun geminiCopy(text: String)
         fun geminiScreen()
+        fun geminiTranslateScreen(lang: String)
     }
 
     enum class Mode { LETTERS, SYM, SYM2, NUM, PHONE, EMOJI, GEMINI }
@@ -129,7 +130,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     // split keyboard
     private var gap = -1f
     private fun splittable() = mode == Mode.LETTERS || mode == Mode.SYM || mode == Mode.SYM2
-    private fun maxGap() = width * 0.42f
+    /** Keys stay at least ~78 % of their normal width in portrait (landscape allows a wider split). */
+    private fun maxGap() = width * (if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) 0.4f else 0.22f)
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = MeasureSpec.getSize(wSpec)
@@ -189,6 +191,16 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private var enterAt = 0L
     private var exitAt = 0L
     fun playEnter() { enterAt = now(); exitAt = 0L; invalidate() }
+
+    /** Called whenever the keyboard is shown: clears anything a previous session could have left half-done. */
+    fun resetTransient() {
+        removeCallbacks(longPress); removeCallbacks(repeat)
+        exitAt = 0L; popup = null; ptrs.clear(); primary = -1; splitting = false
+        oldKeys = emptyList(); presses.clear(); previewKR = null; pressedSlot = null; pressedEmoji = null
+        themeFrom = null
+        if (width > 0) relayout() else post { relayout() }
+        invalidate()
+    }
     fun playExit(then: () -> Unit) { exitAt = now(); invalidate(); postDelayed({ then(); exitAt = 0L }, 170) }
 
     // ---- emoji page --------------------------------------------------------------------------
@@ -243,6 +255,16 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private lateinit var t: KbTheme
 
     override fun onDraw(c: Canvas) {
+        try { drawAll(c) } catch (e: Throwable) {
+            Crash.log(context, "onDraw", e)
+            resetTransient()
+        }
+    }
+
+    private fun drawAll(c: Canvas) {
+        // never show an empty keyboard: rebuild if the keys went missing
+        if (keys.isEmpty() && width > 0 && mode != Mode.GEMINI) relayout()
+        if (exitAt != 0L && now() - exitAt > 600) exitAt = 0L
         animating = false
         t = current()
         if (themeFrom != null) animating = true
@@ -830,7 +852,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
  * text, action chips that float in, a shimmering "thinking" state and a reveal of the result.
  */
 internal class GeminiPanel(private val v: KeyboardView) {
-    private enum class Phase { SCAN, CHOOSE, LOADING, RESULT, ERROR }
+    private enum class Phase { SCAN, CHOOSE, LANG, LOADING, RESULT, ERROR }
+    private var langForScreen = false
     private var phase = Phase.SCAN
     private var phaseAt = 0L
     private var openAt = 0L
@@ -909,6 +932,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
                 if (sp >= 1f) go(Phase.CHOOSE)
             }
             Phase.CHOOSE -> chips(c, t, box)
+            Phase.LANG -> langChips(c, t, box)
             Phase.LOADING -> {
                 card(c, t, box, 1f)
                 val shimmerX = (now() % 1300) / 1300f
@@ -1018,11 +1042,12 @@ internal class GeminiPanel(private val v: KeyboardView) {
             v.text.textAlign = Paint.Align.CENTER
             y += dp(32f)
         }
-        val items = Gemini.actions.map { it.id to it.label } + ("screen" to "Skärmen")
+        val items = listOf("screentr" to "Översätt skärmen") + Gemini.actions.take(2).map { it.id to it.label } +
+            ("tr" to "Översätt text…") + Gemini.actions.drop(2).map { it.id to it.label } + ("screen" to "Fråga om skärmen")
         var x = box.left
         v.text.typeface = v.gsfMed; v.text.textSize = dp(14.5f)
         items.forEachIndexed { i, (id, label) ->
-            val w = v.text.measureText(label) + dp(34f) + (if (id == "screen") dp(20f) else 0f)
+            val w = v.text.measureText(label) + dp(34f) + (if (id == "screen" || id == "screentr") dp(20f) else 0f)
             if (x + w > box.right) { x = box.left; y += chipH + dp(8f) }
             if (y + chipH > box.bottom) return@forEachIndexed
             val p = ease(((now() - phaseAt - i * 35).toFloat() / 260f).coerceIn(0f, 1f))
@@ -1031,12 +1056,36 @@ internal class GeminiPanel(private val v: KeyboardView) {
             c.drawRoundRect(r, chipH / 2, chipH / 2, v.fill)
             if (t.glass == 2) v.liquidRim(c, r, chipH / 2, false, p)
             v.text.color = (if (pressed == "a:$id") t.accentText else t.modText).let { it.alpha(((it ushr 24) * p).toInt()) }
-            if (id == "screen") {
+            if (id == "screen" || id == "screentr") {
                 v.sparkle(c, r.left + dp(18f), r.centerY(), dp(14f), 0f, p)
                 c.drawText(label, r.centerX() + dp(10f), r.centerY() + dp(5f), v.text)
             } else c.drawText(label, r.centerX(), r.centerY() + dp(5f), v.text)
             hits += "a:$id" to r
             x += w + dp(8f)
+        }
+    }
+
+    private fun langChips(c: Canvas, t: KbTheme, box: RectF) {
+        v.text.textAlign = Paint.Align.LEFT
+        v.text.typeface = v.gsf; v.text.textSize = dp(13.5f); v.text.color = t.hint
+        c.drawText(if (langForScreen) "Översätt hela skärmen till:" else "Översätt texten till:", box.left + dp(4f), box.top + dp(14f), v.text)
+        v.text.textAlign = Paint.Align.CENTER
+        val cols = 4; val gap = dp(6f); val ch = dp(36f)
+        val cw = (box.width() - gap * (cols - 1)) / cols
+        val last = Prefs.lastLang(v.context)
+        Gemini.languages.forEachIndexed { i, l ->
+            val p = ease(((now() - phaseAt - i * 18).toFloat() / 240f).coerceIn(0f, 1f))
+            val x = box.left + (i % cols) * (cw + gap)
+            val y = box.top + dp(24f) + (i / cols) * (ch + gap) + (1f - p) * dp(10f)
+            val r = RectF(x, y, x + cw, y + ch)
+            if (r.bottom > box.bottom + dp(4f)) return@forEachIndexed
+            val sel = l == last || pressed == "l:$l"
+            v.fill.color = (if (sel) t.accent else t.mod).let { it.alpha(((it ushr 24) * p).toInt()) }
+            c.drawRoundRect(r, ch / 2, ch / 2, v.fill)
+            v.text.typeface = v.gsfMed; v.text.textSize = dp(13.5f)
+            v.text.color = (if (sel) t.accentText else t.modText).let { it.alpha(((it ushr 24) * p).toInt()) }
+            c.drawText(l, r.centerX(), r.centerY() + dp(4.5f), v.text)
+            hits += "l:$l" to r
         }
     }
 
@@ -1086,6 +1135,17 @@ internal class GeminiPanel(private val v: KeyboardView) {
             id == "b:back" -> go(Phase.CHOOSE)
             id.startsWith("src:") -> { src = id.substring(4).toInt(); go(Phase.SCAN) }
             id == "a:screen" || id == "b:screen" -> { v.closeGemini(); l.geminiScreen() }
+            id == "a:screentr" -> { langForScreen = true; go(Phase.LANG) }
+            id == "a:tr" -> { if (sources.getOrNull(src)?.second.isNullOrBlank()) return; langForScreen = false; go(Phase.LANG) }
+            id.startsWith("l:") -> {
+                val lang = id.substring(2)
+                Prefs.setLastLang(v.context, lang)
+                if (langForScreen) { v.closeGemini(); l.geminiTranslateScreen(lang) }
+                else {
+                    val txt = sources.getOrNull(src)?.second ?: return
+                    action = Gemini.translateAction(lang); go(Phase.LOADING); l.geminiRun(action!!, txt)
+                }
+            }
             id.startsWith("a:") -> {
                 val a = Gemini.actions.first { it.id == id.substring(2) }
                 val txt = sources.getOrNull(src)?.second

@@ -22,11 +22,53 @@ object Gemini {
         Action("formal", "Mer formell", "Skriv om texten i en mer formell och professionell ton. Behåll språket."),
         Action("warm", "Vänligare", "Skriv om texten så att den låter varmare och vänligare. Behåll språket."),
         Action("emoji", "Lägg till emojis", "Lägg till några passande emojis i texten utan att ändra orden."),
-        Action("en", "Till engelska", "Översätt texten till naturlig engelska."),
-        Action("sv", "Till svenska", "Översätt texten till naturlig svenska."),
         Action("reply", "Föreslå svar", "Texten är ett meddelande jag har fått. Skriv ett kort, naturligt svar på samma språk som meddelandet.", insert = true),
         Action("sum", "Sammanfatta", "Sammanfatta texten kort, i punktform, på samma språk som texten.", insert = true),
     )
+
+    val languages = listOf("Svenska", "Engelska", "Spanska", "Tyska", "Franska", "Italienska", "Polska", "Finska",
+        "Arabiska", "Persiska", "Turkiska", "Ryska", "Ukrainska", "Somaliska", "Kinesiska", "Japanska")
+
+    fun translateAction(lang: String) = Action("tr", "Till " + lang.lowercase(), "Översätt texten till naturlig ${lang.lowercase()}.")
+
+    class Block(val ymin: Float, val xmin: Float, val ymax: Float, val xmax: Float, val text: String)
+
+    /** Screenshot → translated text blocks with positions (0..1 of the image). */
+    fun translateScreen(ctx: Context, shot: android.graphics.Bitmap, lang: String, done: (List<Block>?, String?) -> Unit) {
+        val key = Prefs.geminiKey(ctx)
+        if (key.isEmpty()) { done(null, "nokey"); return }
+        Thread {
+            val scale = minOf(1f, 1400f / maxOf(shot.width, shot.height))
+            val small = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(shot, (shot.width * scale).toInt(), (shot.height * scale).toInt(), true) else shot
+            val bos = java.io.ByteArrayOutputStream()
+            small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, bos)
+            val b64 = android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP)
+            val l = lang.lowercase()
+            val prompt = "Det här är en skärmdump från en mobil. Hitta all läsbar text (rubriker, stycken, knappar, menyer, etiketter) " +
+                "och översätt den till naturlig $l. Rader som hör ihop slår du ihop till ett block. Hoppa över text som redan är på $l, " +
+                "klockslag, siffror och statusfältet. Svara ENBART med JSON: en lista av objekt " +
+                "{\"box_2d\":[ymin,xmin,ymax,xmax],\"text\":\"översättningen\"} där koordinaterna är normaliserade 0–1000."
+            val parts = JSONArray()
+                .put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", b64)))
+                .put(JSONObject().put("text", prompt))
+            val r = withModels(ctx, key) { m -> call(key, m, parts, json = true, system = null) }
+            val res = r.first
+            if (res == null) { main.post { done(null, r.second) }; return@Thread }
+            try {
+                val clean = res.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+                val arr = JSONArray(clean)
+                val out = ArrayList<Block>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val b = o.getJSONArray("box_2d")
+                    val t = o.optString("text").trim()
+                    if (t.isEmpty() || b.length() < 4) continue
+                    out += Block(b.getDouble(0).toFloat() / 1000f, b.getDouble(1).toFloat() / 1000f, b.getDouble(2).toFloat() / 1000f, b.getDouble(3).toFloat() / 1000f, t)
+                }
+                main.post { done(out, null) }
+            } catch (_: Exception) { main.post { done(null, "Kunde inte läsa svaret från Gemini.") } }
+        }.start()
+    }
 
     private const val SYSTEM = "Du är en skrivassistent inbyggd i ett tangentbord. Svara ENBART med den färdiga texten – " +
         "inga förklaringar, rubriker, alternativ eller citattecken runt texten."
@@ -36,44 +78,45 @@ object Gemini {
     fun run(ctx: Context, a: Action, text: String, done: (result: String?, error: String?) -> Unit) {
         val key = Prefs.geminiKey(ctx)
         if (key.isEmpty()) { done(null, "nokey"); return }
-        val models = listOf(Prefs.geminiModel(ctx), "gemini-3.5-flash-lite", "gemini-2.5-flash-lite").distinct()
         Thread {
-            var err = "Något gick fel"
-            for (m in models) {
-                try {
-                    val res = call(key, m, a.prompt + "\n\nTEXT:\n" + text)
-                    main.post { done(res.trim().removeSurrounding("\"").trim(), null) }
-                    return@Thread
-                } catch (e: HttpError) {
-                    err = when (e.code) {
-                        400, 401, 403 -> "Nyckeln fungerar inte. Kontrollera den i Glastangents inställningar."
-                        429 -> "För många förfrågningar just nu. Vänta en stund och försök igen."
-                        404 -> { continue }
-                        else -> "Gemini svarade med fel ${e.code}."
-                    }
-                    break
-                } catch (_: java.io.IOException) {
-                    err = "Ingen internetanslutning."; break
-                } catch (_: Exception) {
-                    err = "Kunde inte läsa svaret från Gemini."; break
-                }
-            }
-            main.post { done(null, err) }
+            val parts = JSONArray().put(JSONObject().put("text", a.prompt + "\n\nTEXT:\n" + text))
+            val r = withModels(ctx, key) { m -> call(key, m, parts, json = false, system = SYSTEM) }
+            main.post { done(r.first?.trim()?.removeSurrounding("\"")?.trim(), r.second) }
         }.start()
+    }
+
+    /** Tries the chosen model, then fallbacks if it does not exist. Returns result or Swedish error. */
+    private fun withModels(ctx: Context, key: String, f: (String) -> String): Pair<String?, String?> {
+        val models = listOf(Prefs.geminiModel(ctx), "gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-2.5-flash").distinct()
+        var err = "Något gick fel"
+        for (m in models) {
+            try { return f(m) to null }
+            catch (e: HttpError) {
+                err = when (e.code) {
+                    400, 401, 403 -> "Nyckeln fungerar inte. Kontrollera den i Glastangents inställningar."
+                    429 -> "För många förfrågningar just nu. Vänta en stund och försök igen."
+                    404 -> continue
+                    else -> "Gemini svarade med fel ${e.code}."
+                }
+                return null to err
+            } catch (_: java.io.IOException) { return null to "Ingen internetanslutning." }
+            catch (_: Exception) { return null to "Kunde inte läsa svaret från Gemini." }
+        }
+        return null to err
     }
 
     private class HttpError(val code: Int) : Exception()
 
-    private fun call(key: String, model: String, prompt: String): String {
+    private fun call(key: String, model: String, parts: JSONArray, json: Boolean, system: String?): String {
         val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
         c.requestMethod = "POST"
-        c.connectTimeout = 15000; c.readTimeout = 45000
+        c.connectTimeout = 15000; c.readTimeout = 90000
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
         c.setRequestProperty("x-goog-api-key", key)
-        val body = JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
-            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+        if (system != null) body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+        if (json) body.put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
         c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val code = c.responseCode
         if (code !in 200..299) { try { c.errorStream?.close() } catch (_: Exception) { }; throw HttpError(code) }

@@ -34,7 +34,7 @@ object Themes {
         (c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     fun get(c: Context, idx: Int = Prefs.theme(c), blurOk: Boolean = true): KbTheme {
-        fun s(id: Int) = c.getColor(id)
+        fun s(id: Int) = Pal.color(c, id)
         val n = night(c)
         val a1_100 = s(android.R.color.system_accent1_100); val a1_200 = s(android.R.color.system_accent1_200)
         val a1_600 = s(android.R.color.system_accent1_600); val a1_800 = s(android.R.color.system_accent1_800)

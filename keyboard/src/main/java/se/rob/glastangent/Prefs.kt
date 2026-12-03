@@ -32,6 +32,12 @@ object Prefs {
     fun geminiButton(c: Context) = b(c, "geminiButton", true)
     fun setGeminiButton(c: Context, v: Boolean) = setB(c, "geminiButton", v)
 
+    /** Pixel theme colours from the wallpaper (true, like Pixel) or from One UI's palette. */
+    fun wallColors(c: Context) = b(c, "wallColors", true)
+    fun setWallColors(c: Context, v: Boolean) = setB(c, "wallColors", v)
+    fun lastLang(c: Context) = sp(c).getString("lastLang", "Engelska")!!
+    fun setLastLang(c: Context, v: String) = sp(c).edit().putString("lastLang", v).apply()
+
     fun recents(c: Context): List<String> = sp(c).getString("recents", "")!!.split('\u0001').filter { it.isNotEmpty() }
     fun addRecent(c: Context, e: String) {
         val l = (listOf(e) + recents(c).filter { it != e }).take(32)

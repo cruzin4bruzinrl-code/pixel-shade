@@ -31,12 +31,17 @@ class SettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Pal.refresh(this)
         actionBar?.hide()
         window.statusBarColor = bg; window.navigationBarColor = bg
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16f), dp(28f), dp(16f), dp(40f)) }
         setContentView(ScrollView(this).apply { setBackgroundColor(bg); addView(list) })
 
         list.addView(label("Glastangent", 32f, fg))
+        Crash.read(this)?.let { log ->
+            list.addView(label("Senaste fel (skicka till Claude):\n$log", 11f, 0xFFE57373.toInt()).apply { setTextIsSelectable(true); setPadding(0, dp(8f), 0, 0) })
+            list.addView(button("Rensa fel") { Crash.clear(this); recreate() })
+        }
         list.addView(label("Ditt eget tangentbord med glas, delat läge och Gemini.", 14f, fg2).apply { setPadding(0, dp(6f), 0, dp(16f)) })
 
         card("Kom igång") { c ->
@@ -57,6 +62,9 @@ class SettingsActivity : Activity() {
             group.check(7000 + Prefs.theme(this))
             group.setOnCheckedChangeListener { _, id -> Prefs.setTheme(this, id - 7000); refreshPreview() }
             c.addView(group)
+            c.addView(switch("Pixel-temat följer bakgrundsbilden (som Gboard på Pixel)", Prefs.wallColors(this)) {
+                Prefs.setWallColors(this, it); Pal.refresh(this); refreshPreview()
+            })
             c.addView(label("Glasteman använder Androids riktiga fönsteroskärpa. Är oskärpa avstängd (t.ex. i energisparläge) blir bakgrunden täckande i stället.", 13f, fg2).apply { setPadding(0, dp(8f), 0, 0) })
         }
 
@@ -183,6 +191,9 @@ class SettingsActivity : Activity() {
             override fun geminiApply(text: String, replace: Boolean, source: Int) {}
             override fun geminiCopy(text: String) {}
             override fun geminiScreen() {}
+            override fun geminiTranslateScreen(lang: String) {
+                startActivity(Intent(this@SettingsActivity, ScreenTranslateActivity::class.java).putExtra("lang", lang))
+            }
         })
         preview.drawBg = true
         preview.suggestions = listOf("Hej", "Hejsan", "Hallå")
