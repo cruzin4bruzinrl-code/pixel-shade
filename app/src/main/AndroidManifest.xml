@@ -78,7 +78,7 @@
 
         <activity-alias
             android:name=".SettingsLauncher"
-            android:enabled="true"
+            android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_settings"
             android:label="Inställningar"
@@ -91,6 +91,7 @@
 
         <activity-alias
             android:name=".WallpaperStyle"
+            android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_settings"
             android:label="Bakgrund och stil"

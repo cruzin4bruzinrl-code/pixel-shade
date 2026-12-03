@@ -65,9 +65,19 @@ class Palette(private val ctx: Context) {
     // AOSP Android 16 QPR1 "surface effect" tokens (frameworks/base core/res/res/color[-night]/surface_effect_N_color.xml)
     private fun lstar(c: Int, l: Double) = Hct.fromInt(c).let { Hct.from(it.hue, it.chroma, l).toInt() }
     /** surface_effect_1: neutral1_500 at L*98 (night L*6), 54 % — inactive tiles, slider track. */
-    val effect1 = lstar(t(4, 500), if (night) 6.0 else 98.0).withAlpha((0.54f * 255).toInt())
+    private val glass = Prefs.panelStyle(ctx)
+    val effect1 = when (glass) {
+        Glass.FROSTED -> if (night) android.graphics.Color.WHITE.withAlpha(38) else android.graphics.Color.WHITE.withAlpha(150)
+        Glass.LIQUID -> if (night) android.graphics.Color.WHITE.withAlpha(22) else android.graphics.Color.WHITE.withAlpha(60)
+        else -> lstar(t(4, 500), if (night) 6.0 else 98.0).withAlpha((0.54f * 255).toInt())
+    }
     /** surface_effect_2: accent1_0 at 32 % (night accent1_100 at 15 %) — inactive dual-target icon box. */
-    val effect2 = if (night) t(1, 100).withAlpha((0.15f * 255).toInt()) else t(1, 0).withAlpha((0.32f * 255).toInt())
+    val effect2 = when (glass) {
+        Glass.PIXEL -> if (night) t(1, 100).withAlpha((0.15f * 255).toInt()) else t(1, 0).withAlpha((0.32f * 255).toInt())
+        else -> android.graphics.Color.WHITE.withAlpha(if (night) 30 else 80)
+    }
+    /** Active tile fill: liquid glass keeps some see-through. */
+    val tileOn get() = if (glass == Glass.LIQUID) primary.withAlpha(200) else primary
     val tileOff = effect1
     /** Inactive part of the brightness slider: secondary container, clearly visible over the blur. */
     val sliderTrack = effect1
@@ -133,11 +143,11 @@ object Prefs {
     fun addSuggested(ctx: Context, pkg: String) = sp(ctx).edit().putStringSet("bankSuggested", HashSet(suggested(ctx) + pkg)).apply()
 
     /** Pixel volume panel instead of Samsung's when the volume keys are pressed. */
-    fun pixelVolume(ctx: Context) = sp(ctx).getBoolean("pixelVolume", true)
+    fun pixelVolume(ctx: Context) = sp(ctx).getBoolean("pixelVolume", false)
     fun setPixelVolume(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("pixelVolume", v).apply()
 
     /** Show Pixel Settings when One UI's Settings app is opened. */
-    fun pixelSettings(ctx: Context) = sp(ctx).getBoolean("pixelSettings", true)
+    fun pixelSettings(ctx: Context) = sp(ctx).getBoolean("pixelSettings", false)
     fun setPixelSettings(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("pixelSettings", v).apply()
 
     /** Monet style: 0 TONAL_SPOT (Dynamisk), 1 SPRITZ (Neutral), 2 VIBRANT (Livfull), 3 EXPRESSIVE (Uttrycksfull). */
@@ -148,10 +158,13 @@ object Prefs {
     fun setSystemColors(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("systemColors", v).apply()
 
     /** Keep Gboard as the keyboard: One UI switches back to Samsung Keyboard on its own. */
-    fun keepGboard(ctx: Context) = sp(ctx).getBoolean("keepGboard",
-        try { ctx.packageManager.getPackageInfo("com.google.android.inputmethod.latin", 0); true } catch (_: Exception) { false })
+    fun keepGboard(ctx: Context) = sp(ctx).getBoolean("keepGboard", false)
     fun setKeepGboard(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("keepGboard", v).apply()
     fun hasKeepGboard(ctx: Context) = sp(ctx).contains("keepGboard")
+
+    /** Panel material: 0 Pixel, 1 frosted glass, 2 liquid glass. */
+    fun panelStyle(ctx: Context) = sp(ctx).getInt("panelStyle", 0)
+    fun setPanelStyle(ctx: Context, v: Int) = sp(ctx).edit().putInt("panelStyle", v).apply()
 
     fun lastStats(ctx: Context) = sp(ctx).getString("lastStats", null)
     fun setLastStats(ctx: Context, v: String) = sp(ctx).edit().putString("lastStats", v).apply()

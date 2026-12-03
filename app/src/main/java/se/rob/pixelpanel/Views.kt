@@ -143,7 +143,7 @@ class Tile(
 
     private fun look(state: Boolean) = when {
         dualStyle -> Look(pal.effect1, pal.onSurface, if (state) pal.primary else pal.effect2)
-        state -> Look(pal.primary, pal.onPrimary, 0)
+        state -> Look(pal.tileOn, pal.onPrimary, 0)
         else -> Look(pal.effect1, pal.onSurface, 0)
     }
 
@@ -215,6 +215,7 @@ class Tile(
         r.set(-bounce / 2, 0f, width + bounce / 2, h)
         bg.color = fill
         c.drawRoundRect(r, rr, rr, bg)
+        Glass.drawRim(c, context, r, rr, on && !dualStyle)
         if (!wide) {
             drawSymbol(c, symbol, width / 2f, h / 2, context.dp(26f), fg, on)
             return
@@ -643,7 +644,9 @@ fun pill(ctx: Context, pal: Palette, text: String, onClick: () -> Unit): TextVie
     ctx.label(text, 14f, pal.onSurface, medium = true).apply {
         gravity = Gravity.CENTER
         setPadding(ctx.dpi(18f), ctx.dpi(11f), ctx.dpi(18f), ctx.dpi(11f))
-        background = GradientDrawable().apply { setColor(pal.card); cornerRadius = ctx.dp(100f) }
+        val shape = GradientDrawable().apply { setColor(pal.card); cornerRadius = ctx.dp(100f) }
+        background = shape
+        foreground = Glass.Rim(ctx, shape)
         setOnClickListener { onClick() }
     }
 

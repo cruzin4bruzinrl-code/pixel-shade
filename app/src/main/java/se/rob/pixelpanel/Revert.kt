@@ -49,7 +49,7 @@ object Revert {
     }
 
     private fun setAliases(ctx: Context, on: Boolean) {
-        val state = if (on) PackageManager.COMPONENT_ENABLED_STATE_DEFAULT else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        val state = if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         listOf(".SettingsLauncher", ".WallpaperStyle").forEach {
             try { ctx.packageManager.setComponentEnabledSetting(ComponentName(ctx.packageName, ctx.packageName + it), state, PackageManager.DONT_KILL_APP) }
             catch (_: Exception) { }

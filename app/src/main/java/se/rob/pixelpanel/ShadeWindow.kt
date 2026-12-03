@@ -243,7 +243,7 @@ class ShadeWindow(private val ctx: Context, private val wm: WindowManager) : Not
         backdrop.setImageBitmap(bmp)
         hasBackdrop = bmp != null
         if (bmp != null) {
-            val r = ctx.dp(Prefs.blurRadius(ctx).toFloat())
+            val r = ctx.dp(Glass.blur(ctx).toFloat())
             backdrop.setRenderEffect(RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP))
         } else backdrop.setRenderEffect(null)
         backdrop.alpha = progress.coerceIn(0f, 1f)
@@ -581,7 +581,7 @@ class ShadeWindow(private val ctx: Context, private val wm: WindowManager) : Not
 
     private fun updateBlur(clamped: Float) {
         if (!blurSupported || !shown) return
-        val max = ctx.dpi(Prefs.blurRadius(ctx).toFloat())
+        val max = ctx.dpi(Glass.blur(ctx).toFloat())
         val target = if (Prefs.blurScales(ctx)) ((clamped * max) / 4f).roundToInt() * 4 else if (clamped > 0f) max else 0
         if (target == currentBlur) return
         currentBlur = target
@@ -633,18 +633,14 @@ class ShadeWindow(private val ctx: Context, private val wm: WindowManager) : Not
 
     private fun applyScrimColor() {
         val pal = Palette(ctx)
-        val alpha = when {
-            blurSupported -> if (pal.night) 120 else 140
-            hasBackdrop -> if (pal.night) 140 else 160
-            else -> 245
-        }
+        val alpha = Glass.scrimAlpha(ctx, pal.night, blurSupported, hasBackdrop)
         scrim.setBackgroundColor(pal.surface.withAlpha(alpha))
     }
 
     private fun diagText(stats: String?): String {
         val blur = when {
-            blurSupported -> "Oskärpa: äkta fönsteroskärpa (${Prefs.blurRadius(ctx)} dp)"
-            hasBackdrop -> "Oskärpa: skärmbild (${Prefs.blurRadius(ctx)} dp)"
+            blurSupported -> "Oskärpa: äkta fönsteroskärpa (${Glass.blur(ctx)} dp)"
+            hasBackdrop -> "Oskärpa: skärmbild (${Glass.blur(ctx)} dp)"
             else -> "Oskärpa: ingen (skyddad app eller ingen skärmbild)"
         }
         return if (stats == null) blur else "$blur · $stats"

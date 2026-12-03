@@ -14,6 +14,8 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
@@ -326,6 +328,24 @@ class MainActivity : Activity() {
                     "För Lawnchair: välj appen \"Öppna panelen\" som gest för Svep nedåt, så öppnas Pixelpanel i stället för Samsungs panel.",
                 13f, pal.onSurfaceVariant
             ).apply { setPadding(0, dpi(6f), 0, 0) })
+        }
+
+        card("Panelens stil") { c ->
+            val group = RadioGroup(this)
+            Glass.names.forEachIndexed { i, name ->
+                group.addView(RadioButton(this).apply {
+                    id = 9100 + i
+                    text = name + "\n" + Glass.hints[i]
+                    setTextColor(pal.onSurface); textSize = 15f
+                    setPadding(dpi(8f), dpi(8f), 0, dpi(8f))
+                })
+            }
+            group.check(9100 + Prefs.panelStyle(this))
+            group.setOnCheckedChangeListener { _, id ->
+                Prefs.setPanelStyle(this, id - 9100)
+                ShadeService.instance?.rebuildShade()
+            }
+            c.addView(group)
         }
 
         // 2. Blur

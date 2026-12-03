@@ -226,6 +226,7 @@ class NotifCardView(
         // content starts at 72 dp, 12 dp vertical margins, expand pill top-right with 16 dp padding.
         orientation = VERTICAL
         background = bg
+        foreground = Glass.Rim(ctx, bg)
         minimumHeight = ctx.dpi(72f)
         setPadding(0, 0, 0, ctx.dpi(4f))
 
@@ -392,6 +393,7 @@ class GroupCardView(
     init {
         orientation = VERTICAL
         background = bg
+        foreground = Glass.Rim(ctx, bg)
         minimumHeight = ctx.dpi(72f)
         val pkg = children.first().sbn.packageName
         val row = FrameLayout(ctx)
