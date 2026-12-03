@@ -26,7 +26,7 @@ jobs:
       - name: Build APK
         run: |
           set -o pipefail
-          gradle :app:assembleRelease --no-daemon --console=plain 2>&1 | tee build.log
+          gradle :app:assembleRelease :keyboard:assembleRelease --no-daemon --console=plain 2>&1 | tee build.log
 
       - name: Publish build log on failure
         if: failure()
@@ -39,7 +39,9 @@ jobs:
           files: build.log
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk Pixelpanel.apk
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Pixelpanel.apk
+          cp keyboard/build/outputs/apk/release/keyboard-release.apk Glastangent.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -47,5 +49,7 @@ jobs:
           tag_name: v${{ github.run_number }}
           name: Pixelpanel ${{ github.run_number }}
           body: Automatisk build från ${{ github.sha }}
-          files: Pixelpanel.apk
+          files: |
+            Pixelpanel.apk
+            Glastangent.apk
           make_latest: true

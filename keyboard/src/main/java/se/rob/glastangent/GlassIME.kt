@@ -1,0 +1,284 @@
+package se.rob.glastangent
+
+import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.ColorDrawable
+import android.inputmethodservice.InputMethodService
+import android.media.AudioManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.text.InputType
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import java.util.function.Consumer
+
+class GlassIME : InputMethodService(), KeyboardView.Listener {
+
+    private var kv: KeyboardView? = null
+    private lateinit var dict: Dict
+    private var info: EditorInfo? = null
+    private var suggestOn = false
+    private var learnOn = false
+    private var autoCap = false
+    private var autoSpace = false
+    private var lastSpace = 0L
+    private val wm by lazy { getSystemService(WindowManager::class.java) }
+    private val blurListener = Consumer<Boolean> { applyTheme() }
+
+    override fun onCreate() {
+        super.onCreate()
+        dict = Dict.get(this)
+        try { wm.addCrossWindowBlurEnabledListener(mainExecutor, blurListener) } catch (_: Exception) { }
+    }
+
+    override fun onDestroy() {
+        try { wm.removeCrossWindowBlurEnabledListener(blurListener) } catch (_: Exception) { }
+        dict.save()
+        super.onDestroy()
+    }
+
+    /** Never the big landscape "extract" editor: the keyboard stays a glass sheet over the app. */
+    override fun onEvaluateFullscreenMode() = false
+
+    override fun onCreateInputView(): View {
+        val v = KeyboardView(this, this)
+        v.setOnApplyWindowInsetsListener { view, ins ->
+            (view as KeyboardView).navInset = ins.getInsets(WindowInsets.Type.navigationBars()).bottom
+            ins
+        }
+        kv = v
+        applyTheme()
+        return v
+    }
+
+    private fun blurOk() = try { wm.isCrossWindowBlurEnabled } catch (_: Exception) { false }
+
+    /** Window-level setup: translucent IME window + real background blur of the app behind it. */
+    private fun applyTheme() {
+        val t = Themes.get(this, Prefs.theme(this), blurOk())
+        kv?.theme = t
+        kv?.showPopups = Prefs.popup(this)
+        val w = window?.window ?: return
+        w.setFormat(PixelFormat.TRANSLUCENT)
+        w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        w.navigationBarColor = Color.TRANSPARENT
+        w.isNavigationBarContrastEnforced = false
+        val r = if (t.blurDp > 0 && blurOk()) (t.blurDp * resources.displayMetrics.density).toInt() else 0
+        try { w.setBackgroundBlurRadius(r) } catch (_: Exception) { }
+        // Light glass over light apps: dark navigation handle; dark themes: light handle.
+        try {
+            w.insetsController?.setSystemBarsAppearance(
+                if (t.dark) 0 else android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+        } catch (_: Exception) { }
+    }
+
+    override fun onStartInputView(ei: EditorInfo, restarting: Boolean) {
+        super.onStartInputView(ei, restarting)
+        info = ei
+        val v = kv ?: return
+        val cls = ei.inputType and InputType.TYPE_MASK_CLASS
+        val variation = ei.inputType and InputType.TYPE_MASK_VARIATION
+        val password = cls == InputType.TYPE_CLASS_TEXT && variation in listOf(
+            InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)
+        val numPassword = cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        v.email = cls == InputType.TYPE_CLASS_TEXT && (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)
+        v.url = cls == InputType.TYPE_CLASS_TEXT && variation == InputType.TYPE_TEXT_VARIATION_URI
+        v.mode = when (cls) {
+            InputType.TYPE_CLASS_NUMBER -> KeyboardView.Mode.NUM
+            InputType.TYPE_CLASS_PHONE -> KeyboardView.Mode.PHONE
+            InputType.TYPE_CLASS_DATETIME -> KeyboardView.Mode.SYM
+            else -> KeyboardView.Mode.LETTERS
+        }
+        val incognito = ei.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        suggestOn = Prefs.suggest(this) && cls == InputType.TYPE_CLASS_TEXT && !password && !v.email && !v.url
+        learnOn = suggestOn && !incognito && !numPassword
+        autoCap = cls == InputType.TYPE_CLASS_TEXT && ei.inputType and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES != 0
+        v.enterIcon = enterIconFor(ei)
+        v.hasClip = clipText() != null
+        autoSpace = false
+        applyTheme()
+        v.relayout()
+        updateShift(); updateSuggestions()
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        dict.save()
+        kv?.suggestions = emptyList()
+    }
+
+    override fun onUpdateSelection(os: Int, oe: Int, ns: Int, ne: Int, cs: Int, ce: Int) {
+        super.onUpdateSelection(os, oe, ns, ne, cs, ce)
+        updateShift(); updateSuggestions()
+    }
+
+    private fun enterIconFor(ei: EditorInfo): String {
+        if (ei.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) return Ic.RETURN
+        return when (ei.imeOptions and EditorInfo.IME_MASK_ACTION) {
+            EditorInfo.IME_ACTION_SEARCH -> Ic.SEARCH
+            EditorInfo.IME_ACTION_SEND -> Ic.SEND
+            EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> Ic.GO
+            EditorInfo.IME_ACTION_DONE -> Ic.DONE
+            else -> Ic.RETURN
+        }
+    }
+
+    private fun updateShift() {
+        val v = kv ?: return
+        if (v.mode != KeyboardView.Mode.LETTERS || v.shift == 2) return
+        val ic = currentInputConnection ?: return
+        val ei = info ?: return
+        v.shift = if (autoCap && ic.getCursorCapsMode(ei.inputType) != 0) 1 else 0
+    }
+
+    private fun currentWord(): String {
+        val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString() ?: return ""
+        var i = before.length
+        while (i > 0 && (before[i - 1].isLetter() || before[i - 1] == '\'')) i--
+        return before.substring(i)
+    }
+
+    private fun updateSuggestions() {
+        val v = kv ?: return
+        if (!suggestOn || v.mode != KeyboardView.Mode.LETTERS) { v.suggestions = emptyList(); return }
+        val w = currentWord()
+        if (w.isEmpty()) { v.suggestions = emptyList(); v.hasClip = clipText() != null; return }
+        val list = dict.suggest(w).map { matchCase(w, it) }.toMutableList()
+        if (!dict.known(w) && list.none { it.equals(w, true) }) list.add(minOf(1, list.size), w)
+        v.suggestions = list.take(3).ifEmpty { listOf(w) }
+    }
+
+    private fun matchCase(typed: String, s: String) = when {
+        typed.length > 1 && typed.all { it.isUpperCase() } -> s.uppercase()
+        typed.first().isUpperCase() -> s.replaceFirstChar { it.uppercase() }
+        else -> s
+    }
+
+    private fun clipText(): String? = try {
+        getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(this)?.toString()?.takeIf { it.isNotEmpty() }
+    } catch (_: Exception) { null }
+
+    // ---- KeyboardView.Listener ---------------------------------------------------------------
+
+    override fun onText(s: String) {
+        val ic = currentInputConnection ?: return
+        val v = kv
+        if (autoSpace && s.length == 1 && s[0] in ".,?!:;)") {
+            val b = ic.getTextBeforeCursor(1, 0)
+            if (b == " ") ic.deleteSurroundingText(1, 0)
+            ic.commitText(s + (if (s[0] in ".,?!:;") " " else ""), 1)
+        } else {
+            if (s.length == 1 && !s[0].isLetterOrDigit() && s != "'" && learnOn) currentWord().takeIf { it.isNotEmpty() }?.let { dict.learn(it) }
+            ic.commitText(s, 1)
+        }
+        autoSpace = false
+        if (v != null && v.shift == 1) v.shift = 0
+        click()
+    }
+
+    override fun onDelete() {
+        val ic = currentInputConnection ?: return
+        val sel = ic.getSelectedText(0)
+        if (!sel.isNullOrEmpty()) ic.commitText("", 1)
+        else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+        autoSpace = false
+        click(AudioManager.FX_KEYPRESS_DELETE)
+    }
+
+    override fun onEnter() {
+        val ic = currentInputConnection ?: return
+        val ei = info
+        if (learnOn) currentWord().takeIf { it.isNotEmpty() }?.let { dict.learn(it) }
+        val action = (ei?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+        val noAction = ei == null || ei.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0 ||
+            action == EditorInfo.IME_ACTION_NONE || action == EditorInfo.IME_ACTION_UNSPECIFIED
+        if (noAction) {
+            val multi = ei != null && ei.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0
+            if (multi) ic.commitText("\n", 1) else sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        } else ic.performEditorAction(action)
+        autoSpace = false
+        click(AudioManager.FX_KEYPRESS_RETURN)
+    }
+
+    override fun onSpace() {
+        val ic = currentInputConnection ?: return
+        val now = System.currentTimeMillis()
+        val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
+        if (now - lastSpace < 900 && before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit() && kv?.mode == KeyboardView.Mode.LETTERS) {
+            ic.deleteSurroundingText(1, 0); ic.commitText(". ", 1); lastSpace = 0
+        } else {
+            if (learnOn) currentWord().takeIf { it.isNotEmpty() }?.let { dict.learn(it) }
+            ic.commitText(" ", 1); lastSpace = now
+        }
+        autoSpace = false
+        click(AudioManager.FX_KEYPRESS_SPACEBAR)
+    }
+
+    override fun onCursor(steps: Int) {
+        val code = if (steps < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+        repeat(kotlin.math.abs(steps)) { sendDownUpKeyEvents(code) }
+        feedback()
+    }
+
+    override fun onSuggestion(s: String) {
+        val ic = currentInputConnection ?: return
+        val w = currentWord()
+        ic.beginBatchEdit()
+        if (w.isNotEmpty()) ic.deleteSurroundingText(w.length, 0)
+        ic.commitText("$s ", 1)
+        ic.endBatchEdit()
+        if (learnOn) dict.learn(s)
+        autoSpace = true
+        kv?.let { if (it.shift == 1) it.shift = 0 }
+    }
+
+    override fun onEmoji(s: String) {
+        currentInputConnection?.commitText(s, 1)
+        Prefs.addRecent(this, s)
+    }
+
+    override fun onPaste() { clipText()?.let { currentInputConnection?.commitText(it, 1) } }
+
+    override fun onSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    override fun onCycleTheme() {
+        Prefs.setTheme(this, (Prefs.theme(this) + 1) % Themes.names.size)
+        applyTheme()
+        android.widget.Toast.makeText(this, Themes.names[Prefs.theme(this)], android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onHide() = requestHideSelf(0)
+
+    override fun onPickIme() { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
+
+    override fun onModeChanged() { updateShift(); updateSuggestions() }
+
+    override fun feedback(strong: Boolean) {
+        if (!Prefs.haptic(this)) return
+        val v = kv
+        if (v != null && !strong) { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING); return }
+        try {
+            getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createPredefined(
+                if (strong) VibrationEffect.EFFECT_HEAVY_CLICK else VibrationEffect.EFFECT_TICK))
+        } catch (_: Exception) { }
+    }
+
+    private fun click(fx: Int = AudioManager.FX_KEYPRESS_STANDARD) {
+        if (!Prefs.sound(this)) return
+        try { getSystemService(AudioManager::class.java).playSoundEffect(fx, -1f) } catch (_: Exception) { }
+    }
+
+    @Suppress("unused") private val sdk = Build.VERSION.SDK_INT
+}

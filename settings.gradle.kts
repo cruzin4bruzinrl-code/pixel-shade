@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "pixelpanel"
 include(":app")
+include(":keyboard")
