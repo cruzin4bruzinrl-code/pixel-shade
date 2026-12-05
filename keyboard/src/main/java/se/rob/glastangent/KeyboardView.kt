@@ -420,6 +420,33 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private val auroraT0 = now()
     /** The aurora drifts very slowly; it only advances when the keyboard is redrawn anyway. */
     private fun auroraTime() = ((now() - auroraT0) / 1000f) * 0.25f
+    // ---- the real screen behind the keyboard (via the optional backdrop service) ----
+    private var bdFrost: Bitmap? = null
+    private var bdVersion = -1
+    private val bdPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.35f) })   // frost lifts colours a bit, like One UI
+    }
+    private val loc = IntArray(2)
+
+    private fun drawBackdrop(c: Canvas) {
+        val clear = Backdrop.clear; val frost = Backdrop.frost
+        if (clear == null || frost == null) { bdFrost = null; GlassFx.backdrop = null; return }
+        getLocationOnScreen(loc)
+        val big = if (t.glass == 1) frost else clear
+        val sx = big.width / Backdrop.screenW.toFloat(); val sy = big.height / Backdrop.screenH.toFloat()
+        val src = Rect((loc[0] * sx).toInt(), (loc[1] * sy).toInt(), ((loc[0] + width) * sx).toInt(), ((loc[1] + height) * sy).toInt())
+        c.drawBitmap(big, src, RectF(0f, 0f, width.toFloat(), height.toFloat()), bdPaint)
+        bdFrost = frost
+        if (bdVersion != Backdrop.version || true) {
+            // liquid keys refract the lightly blurred screen: map view coordinates to the bitmap
+            val csx = clear.width / Backdrop.screenW.toFloat(); val csy = clear.height / Backdrop.screenH.toFloat()
+            val sh = BitmapShader(clear, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            sh.setLocalMatrix(Matrix().apply { setScale(1f / csx, 1f / csy); postTranslate(-loc[0].toFloat(), -loc[1].toFloat()) })
+            GlassFx.backdrop = sh
+            bdVersion = Backdrop.version
+        }
+    }
+
     private fun updateAurora() {
         val key = "${t.dark}${Pal.shown}${Prefs.colorSource(context)}"
         if (key == auroraKey) return
@@ -448,9 +475,12 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val exitP = if (exitAt != 0L) ease(prog(exitAt, 160)) else 0f
         if (exitAt != 0L) animating = true
         if (drawBg) c.drawColor(t.bg)
+        if (t.glass > 0) drawBackdrop(c)
         if (t.glass > 0) {
             updateAurora()
-            if (!GlassFx.drawAurora(c, width.toFloat(), height.toFloat(), auroraTime(), auroraCols, if (t.glass == 1) 0.42f else 0.22f)) {
+            val hasBd = bdFrost != null
+            if (!GlassFx.drawAurora(c, width.toFloat(), height.toFloat(), auroraTime(), auroraCols,
+                    if (hasBd) (if (t.glass == 1) 0.16f else 0.06f) else if (t.glass == 1) 0.42f else 0.22f)) {
                 fill.color = auroraCols[3]; c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
                 GlassFx.error?.let { Crash.log(context, "shader", it) }
             }

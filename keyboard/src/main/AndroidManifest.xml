@@ -45,6 +45,17 @@
             android:theme="@style/TranslateTheme" />
 
         <service
+            android:name=".BackdropService"
+            android:label="@string/backdrop_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/backdrop_service" />
+        </service>
+
+        <service
             android:name=".CaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />

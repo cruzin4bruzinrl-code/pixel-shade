@@ -84,6 +84,12 @@ class SettingsActivity : Activity() {
                 try { startActivityForResult(Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*"), 42) }
                 catch (_: Exception) { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 42) }
             })
+            backdropStatus = label("", 14f, fg).apply { setPadding(0, dp(10f), 0, 0) }
+            c.addView(backdropStatus)
+            c.addView(button("Slå på riktig oskärpa (Tillgänglighet)") {
+                try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (_: Exception) { }
+            })
+            c.addView(label("One UI suddar inte ut det som ligger bakom tangentbord. Slå på \"Glastangent – glasbakgrund\" under Tillgänglighet → Installerade appar så tar tangentbordet en skärmbild när det öppnas och suddar ut den själv: kraftigt för frosted glass, lätt med ljusbrytning för liquid glass. Tjänsten kan inte läsa text eller knappar.", 13f, fg2))
             c.addView(label("Glasteman använder Androids riktiga fönsteroskärpa. Är oskärpa avstängd (t.ex. i energisparläge) blir bakgrunden täckande i stället.", 13f, fg2).apply { setPadding(0, dp(8f), 0, 0) })
         }
 
@@ -223,6 +229,7 @@ class SettingsActivity : Activity() {
     }
 
     private lateinit var colorStatus: TextView
+    private var backdropStatus: TextView? = null
 
     private fun colorsChanged() {
         Pal.refresh(this)
@@ -250,6 +257,7 @@ class SettingsActivity : Activity() {
         status1.text = (if (mine) "✓ " else "1. ") + "Slå på Glastangent"
         status2.text = (if (def) "✓ " else "2. ") + "Använd som tangentbord"
         colorsChanged()
+        backdropStatus?.text = if (Backdrop.available()) "✓ Riktig oskärpa är på" else "Riktig oskärpa är av"
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

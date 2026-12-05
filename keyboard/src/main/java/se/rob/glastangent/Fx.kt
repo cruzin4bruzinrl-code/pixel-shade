@@ -131,6 +131,9 @@ object GlassFx {
     """
 
     private const val LIQUID = BG + """
+        uniform shader backdrop;
+        uniform float useBd;
+        half3 behind(float2 q) { return useBd > 0.5 ? backdrop.eval(q).rgb : bgAt(q); }
         uniform float4 rect;
         uniform float rad;
         uniform float press;
@@ -151,9 +154,9 @@ object GlassFx {
             float2 src = c + (p - c) * mag - nn * bend * (10.0 + 10.0 * press);
             float2 dd = (p - c) * 0.012 * (0.5 + bend);
             half3 col;
-            col.r = bgAt(src + dd).r;
-            col.g = bgAt(src).g;
-            col.b = bgAt(src - dd).b;
+            col.r = behind(src + dd).r;
+            col.g = behind(src).g;
+            col.b = behind(src - dd).b;
             // glass body tint
             col = mix(col, dark > 0.5 ? half3(0.12) : half3(1.0), 0.10 + 0.08 * press);
             // light from the top left: specular sweep on the rim + soft sheen on top
@@ -166,7 +169,7 @@ object GlassFx {
             // inner shadow along the bottom edge gives thickness
             col -= half3(clamp(nn.y, 0.0, 1.0) * bend * 0.18);
             // real glass: clear in the middle so what is behind shows through, denser at the rim
-            float body = mix(0.38, 1.0, bend) + spec * 0.4 + rim * 0.5;
+            float body = (useBd > 0.5 ? 1.0 : mix(0.38, 1.0, bend)) + spec * 0.4 + rim * 0.5;
             float a = aa * alpha * clamp(body, 0.0, 1.0);
             return half4(clamp(col, 0.0, 1.0) * a, a);
         }
@@ -193,9 +196,17 @@ object GlassFx {
         return true
     }
 
+    private val none by lazy { android.graphics.BitmapShader(android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888),
+        android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP) }
+    /** The real screen behind the keyboard, mapped into the keyboard's coordinates (or null). */
+    @Volatile var backdrop: android.graphics.Shader? = null
+
     fun drawLiquidKey(c: Canvas, r: RectF, rad: Float, press: Float, dark: Boolean, w: Float, h: Float, time: Float, cols: IntArray, alpha: Float): Boolean {
         val s = liquid ?: return false
         setBg(s, w, h, time, cols)
+        val bd = backdrop
+        s.setInputShader("backdrop", bd ?: none)
+        s.setFloatUniform("useBd", if (bd != null) 1f else 0f)
         s.setFloatUniform("rect", r.left, r.top, r.right, r.bottom)
         s.setFloatUniform("rad", rad)
         s.setFloatUniform("press", press)

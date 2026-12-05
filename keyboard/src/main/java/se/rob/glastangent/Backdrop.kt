@@ -1,0 +1,97 @@
+package se.rob.glastangent
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
+import android.view.accessibility.AccessibilityEvent
+
+/**
+ * Only takes a screenshot when the keyboard asks for one (to blur what is behind it). It cannot read
+ * text, buttons or any window content (canRetrieveWindowContent=false).
+ */
+class BackdropService : AccessibilityService() {
+    override fun onServiceConnected() { instance = this }
+    override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
+    override fun onUnbind(intent: android.content.Intent?): Boolean { if (instance === this) instance = null; return super.onUnbind(intent) }
+    override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
+    override fun onInterrupt() {}
+
+    fun shot(done: (Bitmap?) -> Unit) {
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(r: ScreenshotResult) {
+                    val bmp = try {
+                        Bitmap.wrapHardwareBuffer(r.hardwareBuffer, r.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+                    } catch (_: Throwable) { null } finally { try { r.hardwareBuffer.close() } catch (_: Throwable) { } }
+                    done(bmp)
+                }
+                override fun onFailure(code: Int) { done(null) }
+            })
+        } catch (_: Throwable) { done(null) }
+    }
+
+    companion object { @Volatile var instance: BackdropService? = null }
+}
+
+/** What lies behind the keyboard: a softly blurred copy (liquid) and a heavily blurred one (frost). */
+object Backdrop {
+    @Volatile var clear: Bitmap? = null
+    @Volatile var frost: Bitmap? = null
+    @Volatile var screenW = 1
+    @Volatile var screenH = 1
+    @Volatile var version = 0
+    private val main = Handler(Looper.getMainLooper())
+    private var busy = false
+
+    fun available() = BackdropService.instance != null
+
+    fun capture(done: () -> Unit) {
+        val svc = BackdropService.instance ?: return
+        if (busy) return
+        busy = true
+        svc.shot { bmp ->
+            if (bmp == null) { busy = false; return@shot }
+            Thread {
+                try {
+                    val c = Bitmap.createScaledBitmap(bmp, (bmp.width / 3).coerceAtLeast(8), (bmp.height / 3).coerceAtLeast(8), true)
+                    blur(c, 2, 2)
+                    val f = Bitmap.createScaledBitmap(bmp, (bmp.width / 14).coerceAtLeast(4), (bmp.height / 14).coerceAtLeast(4), true)
+                    blur(f, 3, 3)
+                    screenW = bmp.width; screenH = bmp.height
+                    clear = c; frost = f; version++
+                    main.post { busy = false; done() }
+                } catch (_: Throwable) { main.post { busy = false } }
+            }.start()
+        }
+    }
+
+    /** Fast separable box blur, repeated passes ≈ gaussian. */
+    private fun blur(b: Bitmap, radius: Int, passes: Int) {
+        val w = b.width; val h = b.height
+        val px = IntArray(w * h); b.getPixels(px, 0, w, 0, 0, w, h)
+        val tmp = IntArray(w * h)
+        repeat(passes) {
+            pass(px, tmp, w, h, radius, true); pass(tmp, px, w, h, radius, false)
+        }
+        b.setPixels(px, 0, w, 0, 0, w, h)
+    }
+
+    private fun pass(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int, horiz: Boolean) {
+        val n = if (horiz) w else h; val lines = if (horiz) h else w
+        val div = 2 * r + 1
+        for (l in 0 until lines) {
+            var ra = 0; var rr = 0; var rg = 0; var rb = 0
+            fun at(i: Int): Int { val k = i.coerceIn(0, n - 1); return if (horiz) src[l * w + k] else src[k * w + l] }
+            for (i in -r..r) { val c = at(i); ra += c ushr 24; rr += (c shr 16) and 255; rg += (c shr 8) and 255; rb += c and 255 }
+            for (i in 0 until n) {
+                val idx = if (horiz) l * w + i else i * w + l
+                dst[idx] = ((ra / div) shl 24) or ((rr / div) shl 16) or ((rg / div) shl 8) or (rb / div)
+                val o = at(i - r); val ni = at(i + r + 1)
+                ra += (ni ushr 24) - (o ushr 24); rr += ((ni shr 16) and 255) - ((o shr 16) and 255)
+                rg += ((ni shr 8) and 255) - ((o shr 8) and 255); rb += (ni and 255) - (o and 255)
+            }
+        }
+    }
+}

@@ -107,6 +107,8 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onStartInputView(ei: EditorInfo, restarting: Boolean) {
+        // grab what is on screen before the keyboard slides in (glass themes only)
+        if (!isInputViewShown && Themes.get(this).glass > 0) Backdrop.capture { kv?.invalidate() }
         super.onStartInputView(ei, restarting)
         Pal.refresh(this)
         if (kv == null) setInputView(onCreateInputView())
@@ -139,6 +141,12 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         v.resetTransient()
         if (!restarting) v.playEnter()
         updateShift(); updateSuggestions()
+    }
+
+    override fun onWindowHidden() {
+        super.onWindowHidden()
+        // refresh the backdrop once the keyboard is gone, ready for next time
+        if (Themes.get(this).glass > 0) kv?.postDelayed({ if (!isInputViewShown) Backdrop.capture { } }, 450)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {

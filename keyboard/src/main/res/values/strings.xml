@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backdrop_label">Glastangent – glasbakgrund</string>
+    <string name="backdrop_desc">Tar en skärmbild när tangentbordet öppnas så att frosted och liquid glass kan sudda ut och bryta ljuset av det som ligger bakom. Kan inte läsa text, knappar eller något innehåll. Bilden stannar i telefonen och sparas aldrig.</string>
+</resources>
