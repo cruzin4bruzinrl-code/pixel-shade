@@ -58,7 +58,67 @@ class Dict private constructor(private val ctx: Context) {
         val p = w.lowercase(); val s = sorted
         var lo = 0; var hi = s.size
         while (lo < hi) { val m = (lo + hi) ushr 1; if (s[m] < p) lo = m + 1 else hi = m }
-        return (lo < s.size && s[lo] == p) || synchronized(user) { user.containsKey(p) }
+        // a word typed once may be a typo: it counts as known after it has been used twice
+        return (lo < s.size && s[lo] == p) || synchronized(user) { (user[p] ?: 0) >= 2 }
+    }
+
+    private var priorKey = ""
+    private var priorVal: Map<Char, Float>? = null
+
+    /** How likely each next letter is after [prefix] (from word frequencies). Null when nothing matches. */
+    fun nextLetter(prefix: String): Map<Char, Float>? {
+        val p = prefix.lowercase()
+        if (p == priorKey) return priorVal
+        val s = sorted; val r = rankOf
+        var lo = 0; var hi = s.size
+        while (lo < hi) { val m = (lo + hi) ushr 1; if (s[m] < p) lo = m + 1 else hi = m }
+        val acc = HashMap<Char, Float>()
+        var i = lo; var n = 0
+        while (i < s.size && s[i].startsWith(p) && n < 6000) {
+            if (s[i].length > p.length) acc.merge(s[i][p.length], 1f / (r[i] + 60f)) { a, b -> a + b }
+            i++; n++
+        }
+        synchronized(user) { user.forEach { (w, c) -> if (w.length > p.length && w.startsWith(p)) acc.merge(w[p.length], 0.01f * c) { a, b -> a + b } } }
+        val tot = acc.values.sum()
+        priorKey = p
+        priorVal = if (tot <= 0f) null else acc.mapValues { it.value / tot }
+        return priorVal
+    }
+
+    private val rowsQ = listOf("qwertyuiopå", "asdfghjklöä", "zxcvbnm")
+    private fun pos(ch: Char): Pair<Int, Int>? { rowsQ.forEachIndexed { r, row -> val c = row.indexOf(ch); if (c >= 0) return r to c }; return null }
+    private fun adjacent(a: Char, b: Char): Boolean {
+        val pa = pos(a) ?: return false; val pb = pos(b) ?: return false
+        return kotlin.math.abs(pa.first - pb.first) <= 1 && kotlin.math.abs(pa.second - pb.second) <= 1
+    }
+
+    /** Autocorrect: a common word one slip away (neighbouring key, missing/extra letter or swapped pair). */
+    fun correct(word: String): String? {
+        val w = word.lowercase()
+        if (w.length < 3 || known(w)) return null
+        val s = sorted; val r = rankOf
+        var best: String? = null; var bestScore = Float.MAX_VALUE
+        for (k in s.indices) {
+            val c = s[k]
+            if (kotlin.math.abs(c.length - w.length) > 1) continue
+            if (c[0] != w[0] && !adjacent(c[0], w[0])) continue
+            val cost = editCost(w, c) ?: continue
+            val sc = (r[k] + 200f) * cost
+            if (sc < bestScore) { bestScore = sc; best = c }
+        }
+        // only correct to reasonably common words, or it becomes annoying
+        return best?.takeIf { bestScore < 15000f }
+    }
+
+    /** Cost of one edit: neighbour-key slip 1, swap 1.2, missing/extra letter 1.5, other substitution 4. Null if further. */
+    private fun editCost(a: String, b: String): Float? {
+        if (a.length == b.length) {
+            val diff = a.indices.filter { a[it] != b[it] }
+            if (diff.size == 1) return if (adjacent(a[diff[0]], b[diff[0]])) 1f else 4f
+            if (diff.size == 2 && diff[1] == diff[0] + 1 && a[diff[0]] == b[diff[1]] && a[diff[1]] == b[diff[0]]) return 1.2f
+            return null
+        }
+        return if (near(a, b)) 1.5f else null
     }
 
     /** One edit apart (substitution, insertion or deletion). */

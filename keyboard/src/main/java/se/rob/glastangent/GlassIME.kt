@@ -140,6 +140,8 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        kv?.saveBias()
+        undoFix = null
         dict.save()
         kv?.suggestions = emptyList()
         if (kv?.mode == KeyboardView.Mode.GEMINI) kv?.mode = KeyboardView.Mode.LETTERS
@@ -201,6 +203,8 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun onText(s: String) {
         val ic = currentInputConnection ?: return
+        if (s.length == 1 && s[0] in ".,!?" && kv?.mode == KeyboardView.Mode.LETTERS && !autoSpace) autocorrect(ic)
+        else undoFix = null
         val v = kv
         if (autoSpace && s.length == 1 && s[0] in ".,?!:;)") {
             val b = ic.getTextBeforeCursor(1, 0)
@@ -217,6 +221,16 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun onDelete() {
         val ic = currentInputConnection ?: return
+        // backspace right after an autocorrection puts your own word back (and learns it)
+        undoFix?.let { (orig, fix) ->
+            undoFix = null
+            val before = ic.getTextBeforeCursor(fix.length + 1, 0)?.toString()
+            if (before == "$fix ") {
+                ic.beginBatchEdit(); ic.deleteSurroundingText(fix.length + 1, 0); ic.commitText(orig, 1); ic.endBatchEdit()
+                dict.learn(orig); dict.learn(orig)
+                return
+            }
+        }
         val sel = ic.getSelectedText(0)
         if (!sel.isNullOrEmpty()) ic.commitText("", 1)
         else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
@@ -239,15 +253,39 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         click(AudioManager.FX_KEYPRESS_RETURN)
     }
 
+    override fun prior(): Map<Char, Float>? {
+        if (!suggestOn) return null
+        val w = currentWord()
+        return dict.nextLetter(w)
+    }
+
+    /** Last autocorrection, so an immediate backspace can undo it. */
+    private var undoFix: Pair<String, String>? = null
+
+    private fun autocorrect(ic: android.view.inputmethod.InputConnection): Boolean {
+        if (!Prefs.autocorrect(this) || !learnOn) return false
+        val w = currentWord()
+        val fix = dict.correct(w) ?: return false
+        val shown = matchCase(w, fix)
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(w.length, 0)
+        ic.commitText(shown, 1)
+        ic.endBatchEdit()
+        undoFix = w to shown
+        return true
+    }
+
     override fun onSpace() {
         val ic = currentInputConnection ?: return
+        val fixed = kv?.mode == KeyboardView.Mode.LETTERS && autocorrect(ic)
         val now = System.currentTimeMillis()
         val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
         if (now - lastSpace < 900 && before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit() && kv?.mode == KeyboardView.Mode.LETTERS) {
             ic.deleteSurroundingText(1, 0); ic.commitText(". ", 1); lastSpace = 0
         } else {
-            if (learnOn) currentWord().takeIf { it.isNotEmpty() }?.let { dict.learn(it) }
+            if (learnOn && !fixed) currentWord().takeIf { it.isNotEmpty() }?.let { dict.learn(it) }
             ic.commitText(" ", 1); lastSpace = now
+            if (!fixed) undoFix = null
         }
         autoSpace = false
         click(AudioManager.FX_KEYPRESS_SPACEBAR)

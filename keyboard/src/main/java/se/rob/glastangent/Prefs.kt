@@ -29,8 +29,18 @@ object Prefs {
     /** Split keyboard gap as a fraction of the width (0 = whole). */
     fun split(c: Context) = sp(c).getFloat("split", 0f)
     fun setSplit(c: Context, v: Float) = sp(c).edit().putFloat("split", v).apply()
+    fun precision(c: Context) = b(c, "precision", true)
+    fun setPrecision(c: Context, v: Boolean) = setB(c, "precision", v)
+    fun autocorrect(c: Context) = b(c, "autocorrect", true)
+    fun setAutocorrect(c: Context, v: Boolean) = setB(c, "autocorrect", v)
+    fun arcGesture(c: Context) = b(c, "arcGesture", false)
+    fun setArcGesture(c: Context, v: Boolean) = setB(c, "arcGesture", v)
+    fun biasX(c: Context) = sp(c).getFloat("biasX", 0f)
+    fun biasY(c: Context) = sp(c).getFloat("biasY", 0.05f)
+    fun setBias(c: Context, x: Float, y: Float) = sp(c).edit().putFloat("biasX", x).putFloat("biasY", y).apply()
+
     /** Tumbåge strength 0..1 */
-    fun arc(c: Context) = sp(c).getFloat("arc", 0f)
+    fun arc(c: Context) = if (arcGesture(c)) sp(c).getFloat("arc", 0f) else 0f
     fun setArc(c: Context, v: Float) = sp(c).edit().putFloat("arc", v).apply()
     fun geminiKey(c: Context) = sp(c).getString("geminiKey", "")!!.trim()
     fun setGeminiKey(c: Context, v: String) = sp(c).edit().putString("geminiKey", v.trim()).apply()

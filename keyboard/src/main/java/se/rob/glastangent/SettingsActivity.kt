@@ -121,7 +121,8 @@ class SettingsActivity : Activity() {
             c.addView(label("Integritet: Glastangent använder internet bara när du själv trycker på en Gemini-åtgärd. Då skickas bara den valda texten till Googles Gemini-tjänst. Allt annat du skriver stannar i telefonen. I lösenordsfält visas ingen Gemini-knapp.", 13f, fg2).apply { setPadding(0, dp(8f), 0, 0) })
         }
 
-        card("Tumbåge") { c ->
+        card("Tumbåge (test)") { c ->
+            c.addView(switch("Aktivera gesten", Prefs.arcGesture(this)) { Prefs.setArcGesture(this, it); preview.setArc(Prefs.arc(this)) })
             c.addView(label("Lägg båda tummarna på tangentbordet och dra isär: raderna böjer sig mjukt som ett leende och följer tummarnas naturliga båge, så att mitten kommer närmare. Tangenterna behåller sin storlek. Dra ihop för att släta ut.", 14f, fg2))
             c.addView(label("Böjning", 15f, fg).apply { setPadding(0, dp(10f), 0, 0) })
             c.addView(SeekBar(this).apply {
@@ -139,6 +140,9 @@ class SettingsActivity : Activity() {
         card("Inställningar") { c ->
             c.addView(switch("Sifferrad överst", Prefs.numberRow(this)) { Prefs.setNumberRow(this, it); refreshPreview() })
             c.addView(switch("Ordförslag", Prefs.suggest(this)) { Prefs.setSuggest(this, it) })
+            c.addView(switch("Autokorrigering (backsteg ångrar)", Prefs.autocorrect(this)) { Prefs.setAutocorrect(this, it) })
+            c.addView(switch("Smart träffsäkerhet (lär sig hur du trycker)", Prefs.precision(this)) { Prefs.setPrecision(this, it) })
+            c.addView(button("Nollställ inlärd träffpunkt") { Prefs.setBias(this, 0f, 0.05f); Toast.makeText(this, "Nollställd", Toast.LENGTH_SHORT).show() })
             c.addView(switch("Förstora tangent vid tryck", Prefs.popup(this)) { Prefs.setPopup(this, it) })
             c.addView(switch("Vibration vid tangenttryck", Prefs.haptic(this)) { Prefs.setHaptic(this, it) })
             c.addView(switch("Ljud vid tangenttryck", Prefs.sound(this)) { Prefs.setSound(this, it); if (it) Sounds.play(this, Sounds.KEY) })

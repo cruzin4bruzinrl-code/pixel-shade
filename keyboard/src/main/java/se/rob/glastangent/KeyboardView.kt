@@ -44,6 +44,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fun onGemini()
         fun feedback(strong: Boolean = false)
         fun sound(kind: Int) {}
+        /** Next-letter probabilities for the word being typed (for precise key detection). */
+        fun prior(): Map<Char, Float>? = null
         // Gemini panel
         fun geminiRun(action: Gemini.Action, text: String)
         fun geminiApply(text: String, replace: Boolean, source: Int)
@@ -787,7 +789,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                     previewKR = kr; previewDown = now(); previewUp = 0L
                 }
                 when (kr.key.t) {
-                    T.DEL -> { l.onDelete(); repeat.n = 0; postDelayed(repeat, 400) }
+                    T.DEL -> { if (now() - lastSampleAt < 1500) lastSample = null
+                        l.onDelete(); repeat.n = 0; postDelayed(repeat, 400) }
                     T.SHIFT -> {
                         val t0 = now()
                         shift = when { t0 - lastShiftTap < 320 && shift == 1 -> 2; shift > 0 -> 0; else -> 1 }
@@ -816,7 +819,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                         val n = ((p.x - spaceAnchor) / step).toInt()
                         if (n != 0) { l.onCursor(n); spaceAnchor += n * step }
                     }
-                } else if (kr.key.t == T.CHAR && !kr.r.contains(p.x, p.y)) {
+                } else if (kr.key.t == T.CHAR && !kr.r.contains(p.x, p.y) &&
+                    kotlin.math.hypot((p.x - p.x0).toDouble(), (p.y - p.y0).toDouble()) > kr.r.width() * 0.6) {
                     val nk = hit(p.x, p.y)
                     if (nk != null && nk !== kr && nk.key.t == T.CHAR) {
                         removeCallbacks(longPress); pressUp(kr); pressDown(nk); p.kr = nk
@@ -843,9 +847,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                     if (previewKR != null) previewUp = now()
                     val pop = popup
                     if (pop != null) { l.onText(pop.items[pop.sel]); popup = null; invalidate() }
-                    else commit(kr)
+                    else commit(resolve(p, kr))
                     primary = -1
-                } else commit(kr)
+                } else commit(resolve(p, kr))
             }
             MotionEvent.ACTION_CANCEL -> { volDrag = false; pressedSlot = null; pressedEmoji = null; if (splitting) endSplit() else cancelAll() }
         }
@@ -854,7 +858,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     /** Two thumbs on the keys moving apart (or together) drag the two halves; they follow until released. */
     private fun checkSplit(): Boolean {
-        if (!splittable() || popup != null) return false
+        if (!Prefs.arcGesture(context) || !splittable() || popup != null) return false
         if (!splitting) {
             if (ptrs.size != 2) return false
             val (a, b) = ptrs.values.toList().let { if (it[0].x0 <= it[1].x0) it[0] to it[1] else it[1] to it[0] }
@@ -901,7 +905,65 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         l.feedback(true)
     }
 
+    // ---- precision -------------------------------------------------------------------------------
+    // Learnt touch offset (as a fraction of key size): where you actually hit relative to key centres.
+    private var biasX = Float.NaN
+    private var biasY = Float.NaN
+    private var lastSample: FloatArray? = null
+    private var lastSampleAt = 0L
+
+    private fun loadBias() { if (biasX.isNaN()) { biasX = Prefs.biasX(context); biasY = Prefs.biasY(context) } }
+
+    /**
+     * Picks the key for a tap like Gboard does: where the finger landed (corrected by your personal
+     * offset) combined with how likely each letter is to come next in the word. Only taps near a key
+     * edge can be re-decided; a tap in the middle of a key always gives that key.
+     */
+    private fun resolve(p: Ptr, kr: KR): KR {
+        if (kr.key.t != T.CHAR || mode != Mode.LETTERS || !Prefs.precision(context)) { sample(p, kr); return kr }
+        loadBias()
+        val kw = kr.r.width(); val kh = kr.r.height()
+        val moved = kotlin.math.hypot((p.x - p.x0).toDouble(), (p.y - p.y0).toDouble()) > kw * 0.6
+        val tx = (if (moved) p.x else p.x0) - biasX * kw
+        val ty = (if (moved) p.y else p.y0) - biasY * kh
+        val prior = l.prior()
+        var best = kr; var bestScore = -1.0
+        for (k in keys) {
+            if (k.key.t != T.CHAR || k.key.label.length != 1 || !k.key.label[0].isLetter()) continue
+            val dx = (tx - k.r.centerX()) / (kw * 0.55f); val dy = (ty - k.r.centerY()) / (kh * 0.6f)
+            val d2 = (dx * dx + dy * dy).toDouble()
+            if (d2 > 4.0) continue
+            val spatial = kotlin.math.exp(-d2)
+            val lang = if (prior == null) 1.0 else 0.25 + 4.0 * (prior[k.key.label[0]] ?: 0f)
+            val sc = spatial * lang
+            if (sc > bestScore) { bestScore = sc; best = k }
+        }
+        // a tap well inside a key is never overruled
+        val inner = RectF(kr.r).apply { inset(kw * 0.22f, kh * 0.2f) }
+        val pick = if (inner.contains(tx, ty)) kr else best
+        sample(p, pick)
+        return pick
+    }
+
+    /** Records where you hit the key you meant; a quick backspace afterwards throws the sample away. */
+    private fun sample(p: Ptr, kr: KR) {
+        if (kr.key.t != T.CHAR) return
+        lastSample?.let { applySample(it) }
+        lastSample = floatArrayOf((p.x0 - kr.r.centerX()) / kr.r.width(), (p.y0 - kr.r.centerY()) / kr.r.height())
+        lastSampleAt = now()
+    }
+
+    private fun applySample(s: FloatArray) {
+        loadBias()
+        if (kotlin.math.abs(s[0]) > 0.6f || kotlin.math.abs(s[1]) > 0.6f) return
+        biasX = (biasX * 0.97f + s[0] * 0.03f).coerceIn(-0.25f, 0.25f)
+        biasY = (biasY * 0.97f + s[1] * 0.03f).coerceIn(-0.25f, 0.25f)
+    }
+
+    fun saveBias() { if (!biasX.isNaN()) Prefs.setBias(context, biasX, biasY) }
+
     private fun commit(kr: KR) {
+        if (kr.key.t == T.DEL && now() - lastSampleAt < 1500) lastSample = null
         val k = kr.key
         when (k.t) {
             T.CHAR -> l.onText(caseOf(k.text))
