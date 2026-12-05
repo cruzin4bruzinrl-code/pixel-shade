@@ -39,4 +39,8 @@ object Ic {
     const val FAVORITE = ""
     const val PEOPLE = ""
     const val CLOSE = ""
+    const val VOLUME = "\uE050"
+    const val VOLUME_OFF = "\uE04F"
+    const val EQ = "\uE1B8"
+    const val CHECK = "\uE668"
 }

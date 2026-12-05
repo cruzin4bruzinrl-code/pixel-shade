@@ -29,6 +29,9 @@ object Prefs {
     /** Split keyboard gap as a fraction of the width (0 = whole). */
     fun split(c: Context) = sp(c).getFloat("split", 0f)
     fun setSplit(c: Context, v: Float) = sp(c).edit().putFloat("split", v).apply()
+    /** Tumbåge strength 0..1 */
+    fun arc(c: Context) = sp(c).getFloat("arc", 0f)
+    fun setArc(c: Context, v: Float) = sp(c).edit().putFloat("arc", v).apply()
     fun geminiKey(c: Context) = sp(c).getString("geminiKey", "")!!.trim()
     fun setGeminiKey(c: Context, v: String) = sp(c).edit().putString("geminiKey", v.trim()).apply()
     fun geminiModel(c: Context) = sp(c).getString("geminiModel", "")!!.trim().ifEmpty { "gemini-flash-lite-latest" }

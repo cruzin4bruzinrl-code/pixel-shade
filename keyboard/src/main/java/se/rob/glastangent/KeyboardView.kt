@@ -114,7 +114,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     }
 
     // ---- geometry ----------------------------------------------------------------------------
-    internal class KR(val key: Key, val r: RectF, val row: Int)
+    internal class KR(val key: Key, val r: RectF, val row: Int) { var ang = 0f }
     private var keys = ArrayList<KR>()
     private var oldKeys: List<KR> = emptyList()
     private var modeAt = 0L
@@ -128,7 +128,14 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     internal val keysTop get() = stripH
     internal val keysH get() = letterRows() * rowH
 
-    // split keyboard
+    // Tumbåge: rows bend into a gentle smile that follows both thumbs' natural sweep
+    private var arc = -1f
+    private var arcCommitted = -1f
+    private val arcMax get() = dp(30f)
+    private fun arcNow(): Float { if (arc < 0f) { arc = Prefs.arc(context); arcCommitted = arc }; return arc }
+    private fun arcRoom() = (if (arcCommitted < 0f) Prefs.arc(context).also { arcCommitted = it } else arcCommitted) * arcMax
+
+    // (old split keyboard, kept at zero)
     private var gap = -1f
     private fun splittable() = mode == Mode.LETTERS || mode == Mode.SYM || mode == Mode.SYM2
     /** Keys stay at least ~78 % of their normal width in portrait (landscape allows a wider split). */
@@ -136,11 +143,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = MeasureSpec.getSize(wSpec)
-        setMeasuredDimension(w, (stripH + keysH + dp(6f) + navInset).toInt())
+        setMeasuredDimension(w, (stripH + keysH + arcRoom() + dp(6f) + navInset).toInt())
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        gap = Prefs.split(context) * w
+        gap = 0f
         relayout()
     }
 
@@ -155,13 +162,15 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         }
         val out = ArrayList<KR>()
         if (width == 0) { keys = out; return }
-        if (gap < 0) gap = Prefs.split(context) * width
+        gap = 0f
         when (mode) {
             Mode.EMOJI -> layoutEmoji(out)
             Mode.GEMINI -> {}
             else -> {
                 val rows = layout.rows
-                val rh = keysH / rows.size
+                val a = if (splittable()) arcNow() else 0f
+                // the extra room for the bend is reserved when the gesture ends; while dragging, rows give a little height
+                val rh = ((keysH + arcRoom() - a * arcMax).coerceAtMost(keysH + arcRoom())) / rows.size
                 val g = if (splittable()) gap.coerceIn(0f, maxGap()) else 0f
                 val full = width - 2 * side
                 val halfU = layout.units / 2f
@@ -182,6 +191,15 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                         u = u1
                     }
                 }
+                if (a > 0f) {
+                    val cx = width / 2f; val half = width / 2f
+                    for (kr in out) {
+                        val uu = ((kr.r.centerX() - cx) / half).coerceIn(-1f, 1f)
+                        kr.r.offset(0f, a * arcMax * (1f - uu * uu))
+                        val slope = -2f * a * arcMax * uu / half
+                        kr.ang = Math.toDegrees(kotlin.math.atan(slope.toDouble())).toFloat() * (if (kr.key.t == T.SPACE) 0.4f else 1f)
+                    }
+                }
             }
         }
         keys = out
@@ -197,6 +215,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     }
 
     /** Called whenever the keyboard is shown: clears anything a previous session could have left half-done. */
+    fun setArc(v: Float) { arc = v; arcCommitted = v; requestLayout(); relayout() }
+
     fun resetTransient() {
         removeCallbacks(longPress); removeCallbacks(repeat)
         exitAt = 0L; popup = null; ptrs.clear(); primary = -1; splitting = false
@@ -351,6 +371,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (k.t == T.CHAR && k.label == " ") return
         val r = tmp.apply { set(kr.r); inset(gapX, gapY); offset(0f, dy) }
         c.save()
+        if (kr.ang != 0f) c.rotate(kr.ang, r.centerX(), r.centerY())
         val s = if (t.glass == 2) 1f + 0.07f * press else 1f - 0.03f * press
         if (s != 1f) c.scale(s, s, r.centerX(), r.centerY())
         val rad = min(dp(t.radiusDp), r.height() / 2)
@@ -480,9 +501,15 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     // strip slots: suggestions (3) or toolbar icons
     private val stripSlots = ArrayList<Pair<String, RectF>>()
     private var pressedSlot: String? = null
+    // quick sound panel in the strip: mute, volume slider, sound style
+    private var soundPanel = false
+    private var panelAt = 0L
+    private var volDrag = false
+    private val volTrack = RectF()
     private fun drawStrip(c: Canvas) {
         stripSlots.clear()
         if (mode == Mode.GEMINI) { gem.drawHeader(c, t); return }
+        if (soundPanel) { drawSoundPanel(c); return }
         val sp = ease(prog(stripAt, 180))
         val showSug = mode != Mode.EMOJI && suggestions.isNotEmpty()
         val showOldSug = mode != Mode.EMOJI && oldSuggestions.isNotEmpty()
@@ -519,15 +546,55 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val slots = ArrayList<Pair<String, RectF>>()
         val left: List<String> = if (mode == Mode.EMOJI) emptyList() else listOfNotNull(if (showGemini) "gem" else null, Ic.MOOD, if (hasClip) Ic.PASTE else null)
         left.forEachIndexed { i, ic -> slots += "i:$ic" to RectF(side + dp(4f) + i * sz, 0f, side + dp(4f) + (i + 1) * sz, h) }
-        listOf(Ic.HIDE, Ic.SETTINGS, Ic.PALETTE).forEachIndexed { i, ic ->
+        listOf(Ic.HIDE, Ic.SETTINGS, Ic.PALETTE, "vol").forEachIndexed { i, ic ->
             slots += "i:$ic" to RectF(w - side - dp(4f) - (i + 1) * sz, 0f, w - side - dp(4f) - i * sz, h)
         }
         if (live) stripSlots += slots
         for ((id, r) in slots) {
             if (live && pressedSlot == id) { fill.color = t.pressed; c.drawCircle(r.centerX(), r.centerY(), dp(19f), fill) }
             if (id == "i:gem") sparkle(c, r.centerX(), r.centerY(), dp(22f), 0f, a)
+            else if (id == "i:vol") icon(c, if (Prefs.sound(context)) Ic.VOLUME else Ic.VOLUME_OFF, r.centerX(), r.centerY(), 22f, t.modText.alpha(220).mul(a), false)
             else icon(c, id.substring(2), r.centerX(), r.centerY(), 22f, t.modText.alpha(220).mul(a), false)
         }
+    }
+
+    private fun drawSoundPanel(c: Canvas) {
+        val a = ease(prog(panelAt, 200))
+        if (a < 1f) animating = true
+        val h = stripH; val w = width.toFloat()
+        val on = Prefs.sound(context)
+        val mute = RectF(side + dp(2f), 0f, side + dp(46f), h)
+        val done = RectF(w - side - dp(46f), 0f, w - side - dp(2f), h)
+        text.typeface = gsfMed; text.textSize = dp(13.5f)
+        val name = Sounds.styles[Prefs.soundStyle(context).coerceIn(0, Sounds.styles.size - 1)]
+        val chipW = text.measureText(name) + dp(44f)
+        val chip = RectF(done.left - dp(6f) - chipW, dp(7f), done.left - dp(6f), h - dp(7f))
+        stripSlots += "i:mute" to mute; stripSlots += "i:style" to chip; stripSlots += "i:done" to done
+        val dy = (1f - a) * dp(8f)
+        icon(c, if (on) Ic.VOLUME else Ic.VOLUME_OFF, mute.centerX(), mute.centerY() + dy, 22f, t.modText.mul(a), on)
+        // slider
+        volTrack.set(mute.right + dp(10f), h / 2 - dp(3f) + dy, chip.left - dp(16f), h / 2 + dp(3f) + dy)
+        val v = Prefs.soundVolume(context) / 100f
+        val x = volTrack.left + volTrack.width() * v
+        fill.color = t.mod.mul(a); c.drawRoundRect(volTrack, dp(3f), dp(3f), fill)
+        fill.color = (if (on) t.accent else t.hint).mul(a)
+        c.drawRoundRect(volTrack.left, volTrack.top, x, volTrack.bottom, dp(3f), dp(3f), fill)
+        c.drawCircle(x, volTrack.centerY(), dp(if (volDrag) 11f else 9f), fill)
+        // style chip
+        fill.color = (if (pressedSlot == "i:style") t.accent else t.mod).mul(a)
+        c.drawRoundRect(chip, chip.height() / 2, chip.height() / 2, fill)
+        icon(c, Ic.EQ, chip.left + dp(16f), chip.centerY(), 16f, (if (pressedSlot == "i:style") t.accentText else t.modText).mul(a), false)
+        text.typeface = gsfMed; text.textSize = dp(13.5f)
+        text.color = (if (pressedSlot == "i:style") t.accentText else t.modText).mul(a)
+        c.drawText(name, chip.centerX() + dp(10f), chip.centerY() + dp(4.5f), text)
+        icon(c, Ic.CHECK, done.centerX(), done.centerY() + dy, 22f, t.modText.mul(a), false)
+    }
+
+    private fun setVolumeAt(x: Float) {
+        if (volTrack.width() <= 0f) return
+        Prefs.setSoundVolume(context, (((x - volTrack.left) / volTrack.width()) * 100).toInt().coerceIn(0, 100))
+        if (!Prefs.sound(context)) Prefs.setSound(context, true)
+        invalidate()
     }
 
     private var pressedEmoji: String? = null
@@ -693,6 +760,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 if (splitting) return true
                 val i = e.actionIndex; val id = e.getPointerId(i)
                 val x = e.getX(i); val y = e.getY(i)
+                if (y < keysTop && soundPanel && x > volTrack.left - dp(12f) && x < volTrack.right + dp(12f)) {
+                    volDrag = true; setVolumeAt(x); return true
+                }
                 if (y < keysTop) {
                     pressedSlot = stripSlots.firstOrNull { it.second.contains(x, y) }?.first
                     if (pressedSlot != null) { l.feedback(); l.sound(Sounds.KEY); invalidate() }
@@ -729,6 +799,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 }
             }
             MotionEvent.ACTION_MOVE -> {
+                if (volDrag) { setVolumeAt(e.x); return true }
                 for (i in 0 until e.pointerCount) ptrs[e.getPointerId(i)]?.let { it.x = e.getX(i); it.y = e.getY(i) }
                 if (checkSplit()) return true
                 val p = ptrs[primary] ?: return true
@@ -756,6 +827,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val id = e.getPointerId(e.actionIndex)
+                if (volDrag) { volDrag = false; l.sound(Sounds.KEY); invalidate(); return true }
                 if (splitting) {
                     ptrs.remove(id)
                     if (ptrs.isEmpty() || e.actionMasked == MotionEvent.ACTION_UP) endSplit()
@@ -775,7 +847,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                     primary = -1
                 } else commit(kr)
             }
-            MotionEvent.ACTION_CANCEL -> { pressedSlot = null; pressedEmoji = null; if (splitting) endSplit() else cancelAll() }
+            MotionEvent.ACTION_CANCEL -> { volDrag = false; pressedSlot = null; pressedEmoji = null; if (splitting) endSplit() else cancelAll() }
         }
         return true
     }
@@ -791,20 +863,20 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             val da = a.x - a.x0; val db = b.x - b.x0
             val t = dp(18f)
             val opening = da < -t && db > t
-            val closing = gap > 0f && da > t && db < -t
+            val closing = arcNow() > 0f && da > t && db < -t
             if (!opening && !closing) return false
             if (abs(a.y - a.y0) > abs(da) * 1.2f || abs(b.y - b.y0) > abs(db) * 1.2f) return false
             splitting = true
             removeCallbacks(longPress); removeCallbacks(repeat)
             ptrs.values.forEach { p -> p.kr?.let { pressUp(it) } }
             previewKR = null; popup = null
-            splitStartGap = gap.coerceAtLeast(0f); splitStartDist = b.x - a.x; lastTickGap = gap
+            splitStartGap = arcNow(); splitStartDist = b.x - a.x; lastTickGap = arcNow()
             l.feedback(true)
         }
         if (ptrs.size >= 2) {
             val (a, b) = ptrs.values.toList().let { if (it[0].x <= it[1].x) it[0] to it[1] else it[1] to it[0] }
-            gap = (splitStartGap + (b.x - a.x) - splitStartDist).coerceIn(0f, maxGap())
-            if (abs(gap - lastTickGap) > dp(22f)) { lastTickGap = gap; l.feedback() }
+            arc = (splitStartGap + ((b.x - a.x) - splitStartDist) / (width * 0.45f)).coerceIn(0f, 1f)
+            if (abs(arc - lastTickGap) > 0.14f) { lastTickGap = arc; l.feedback() }
             relayout()
         }
         return true
@@ -813,13 +885,19 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private fun endSplit() {
         splitting = false
         ptrs.clear(); primary = -1
-        val target = if (gap < dp(36f)) 0f else gap
-        ValueAnimator.ofFloat(gap, target).apply {
-            duration = 300; interpolator = OvershootInterpolator(1.1f)
-            addUpdateListener { gap = (it.animatedValue as Float).coerceAtLeast(0f); relayout() }
+        val target = if (arc < 0.12f) 0f else arc
+        // reserve the room for the bend first (one window resize), then spring the keys into place
+        arcCommitted = maxOf(arcCommitted, target)
+        requestLayout()
+        ValueAnimator.ofFloat(arc, target).apply {
+            duration = 380; interpolator = OvershootInterpolator(1.3f)
+            addUpdateListener { arc = (it.animatedValue as Float).coerceIn(0f, 1f); relayout() }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(an: android.animation.Animator) { arcCommitted = target; requestLayout(); relayout() }
+            })
             start()
         }
-        Prefs.setSplit(context, if (width > 0) target / width else 0f)
+        Prefs.setArc(context, target)
         l.feedback(true)
     }
 
@@ -848,6 +926,12 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             Ic.SETTINGS -> l.onSettings()
             Ic.PALETTE -> l.onCycleTheme()
             Ic.HIDE -> playExit { l.onHide() }
+            "vol" -> { soundPanel = true; panelAt = now(); invalidate() }
+            "mute" -> { Prefs.setSound(context, !Prefs.sound(context)); if (Prefs.sound(context)) l.sound(Sounds.KEY); invalidate() }
+            "style" -> { Prefs.setSoundStyle(context, (Prefs.soundStyle(context) + 1) % Sounds.styles.size)
+                if (!Prefs.sound(context)) Prefs.setSound(context, true)
+                l.sound(Sounds.KEY); postDelayed({ l.sound(Sounds.SPACE) }, 150); invalidate() }
+            "done" -> { soundPanel = false; stripAt = now(); invalidate() }
         }
     }
 }

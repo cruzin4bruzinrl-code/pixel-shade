@@ -121,9 +121,19 @@ class SettingsActivity : Activity() {
             c.addView(label("Integritet: Glastangent använder internet bara när du själv trycker på en Gemini-åtgärd. Då skickas bara den valda texten till Googles Gemini-tjänst. Allt annat du skriver stannar i telefonen. I lösenordsfält visas ingen Gemini-knapp.", 13f, fg2).apply { setPadding(0, dp(8f), 0, 0) })
         }
 
-        card("Delat tangentbord") { c ->
-            c.addView(label("Lägg båda tummarna mitt på tangentbordet och dra isär – halvorna följer tummarna tills du släpper. Dra ihop för att göra det helt igen.", 14f, fg2))
-            c.addView(button("Gör helt igen") { Prefs.setSplit(this, 0f); recreate() })
+        card("Tumbåge") { c ->
+            c.addView(label("Lägg båda tummarna på tangentbordet och dra isär: raderna böjer sig mjukt som ett leende och följer tummarnas naturliga båge, så att mitten kommer närmare. Tangenterna behåller sin storlek. Dra ihop för att släta ut.", 14f, fg2))
+            c.addView(label("Böjning", 15f, fg).apply { setPadding(0, dp(10f), 0, 0) })
+            c.addView(SeekBar(this).apply {
+                max = 100; progress = (Prefs.arc(this@SettingsActivity) * 100).toInt()
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
+                        if (fromUser) { Prefs.setArc(this@SettingsActivity, p / 100f); preview.setArc(p / 100f) }
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar) {}
+                    override fun onStopTrackingTouch(sb: SeekBar) {}
+                })
+            })
         }
 
         card("Inställningar") { c ->
@@ -148,6 +158,7 @@ class SettingsActivity : Activity() {
                     override fun onStopTrackingTouch(sb: SeekBar) { Sounds.play(this@SettingsActivity, Sounds.KEY) }
                 })
             })
+            c.addView(label("Tips: högtalaren i tangentbordets verktygsrad öppnar volym och ljudval direkt medan du skriver.", 13f, fg2))
             c.addView(label("Ljudet följer telefonens läge: tyst eller vibration ger inget ljud.", 13f, fg2))
             c.addView(label("Tangenthöjd", 15f, fg).apply { setPadding(0, dp(12f), 0, 0) })
             val hg = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
