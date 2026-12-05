@@ -121,6 +121,12 @@ class SettingsActivity : Activity() {
             c.addView(label("Integritet: Glastangent använder internet bara när du själv trycker på en Gemini-åtgärd. Då skickas bara den valda texten till Googles Gemini-tjänst. Allt annat du skriver stannar i telefonen. I lösenordsfält visas ingen Gemini-knapp.", 13f, fg2).apply { setPadding(0, dp(8f), 0, 0) })
         }
 
+        card("Rullande rader") { c ->
+            c.addView(label("Bokstäverna sitter på en trumma i 3D. Bara två rader vänds mot dig, så tangentbordet blir en rad lägre och allt hamnar närmare tummen. Svep upp eller ner på bokstäverna för att vrida trumman.", 14f, fg2))
+            c.addView(switch("Rullande rader på", Prefs.rollRows(this)) { Prefs.setRollRows(this, it); preview.requestLayout(); refreshPreview() })
+            c.addView(switch("Smart rullning (vrider sig själv mot nästa troliga bokstav)", Prefs.smartRoll(this)) { Prefs.setSmartRoll(this, it) })
+        }
+
         card("Magnetzon och dropp") { c ->
             c.addView(label("Magnetzon: tangentbordet känner av vilken tumme du skriver med. Tangenterna långt bort glider mjukt närmare och de nära blir lite större. Med två tummar händer inget.\n\nDropp: dra nedåt i verktygsraden så sjunker hela tangentbordet ner mot tummen som en droppe. Dra upp eller tryck i den tomma ytan för att lyfta tillbaka det.", 14f, fg2))
             c.addView(label("Hand", 15f, fg).apply { setPadding(0, dp(10f), 0, 0) })

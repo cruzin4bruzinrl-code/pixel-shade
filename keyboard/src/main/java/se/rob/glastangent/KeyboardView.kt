@@ -116,7 +116,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     }
 
     // ---- geometry ----------------------------------------------------------------------------
-    internal class KR(val key: Key, val r: RectF, val row: Int) { var ang = 0f }
+    internal class KR(val key: Key, val r: RectF, val row: Int) { var ang = 0f; var depth = 0f }
     private var keys = ArrayList<KR>()
     private var oldKeys: List<KR> = emptyList()
     private var modeAt = 0L
@@ -126,7 +126,34 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     internal val side get() = dp(4f)
     private val gapX get() = dp(3f)
     private val gapY get() = dp(4.5f)
-    private fun letterRows() = if (Prefs.numberRow(context)) 5 else 4
+    private fun letterRows() = if (rollOn()) 3 else if (Prefs.numberRow(context)) 5 else 4
+
+    // Rolling rows: the three letter rows sit on a 3D drum; two face you, swipe (or let it roll itself) to turn it
+    private fun rollOn() = Prefs.rollRows(context) && !landscape()
+    private var rollPos = 1f            // 1 = top two rows (qwerty + asdf), 0 = bottom two (asdf + zxcv)
+    private var rolling = false
+    private var rollStart = 0f
+    private var rollY0 = 0f
+    private var rollAnim: ValueAnimator? = null
+    private fun rollTo(target: Float) {
+        if (abs(rollPos - target) < 0.01f) return
+        rollAnim?.cancel()
+        rollAnim = ValueAnimator.ofFloat(rollPos, target).apply {
+            duration = 280; interpolator = OvershootInterpolator(1.4f)
+            addUpdateListener { rollPos = it.animatedValue as Float; relayout() }
+            start()
+        }
+        l.feedback()
+    }
+    /** After each letter: if the likeliest next letters sit on the hidden row, turn the drum toward them. */
+    private fun smartRoll() {
+        if (!rollOn() || mode != Mode.LETTERS || !Prefs.smartRoll(context)) return
+        val pr = l.prior() ?: return
+        val top = "qwertyuiopå".sumOf { (pr[it] ?: 0f).toDouble() }
+        val bottom = "zxcvbnm".sumOf { (pr[it] ?: 0f).toDouble() }
+        if (rollPos > 0.5f && bottom > 0.42 && bottom > top * 1.4) rollTo(0f)
+        else if (rollPos < 0.5f && top > 0.42 && top > bottom * 1.3) rollTo(1f)
+    }
     internal val keysTop get() = stripH
     internal val keysH get() = letterRows() * rowH
 
@@ -235,7 +262,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     fun relayout(animate: Boolean = false) {
         if (animate) { oldKeys = keys; modeAt = now() }
         layout = when (mode) {
-            Mode.LETTERS, Mode.EMOJI, Mode.GEMINI -> Layouts.letters(Prefs.numberRow(context), email, url, enterIcon)
+            Mode.LETTERS, Mode.EMOJI, Mode.GEMINI -> Layouts.letters(Prefs.numberRow(context) && !rollOn(), email, url, enterIcon)
             Mode.SYM -> Layouts.symbols(enterIcon)
             Mode.SYM2 -> Layouts.symbols2(enterIcon)
             Mode.NUM -> Layouts.numpad(false, enterIcon)
@@ -282,6 +309,23 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                         } else out += KR(k, RectF(pos(u0), top, pos(u1), bot), ri)
                         u = u1
                     }
+                }
+                if (mode == Mode.LETTERS && rollOn()) {
+                    val rhS = keysH / 3f
+                    val mid = keysTop + rhS
+                    val c25 = kotlin.math.cos(Math.toRadians(25.0)).toFloat()
+                    val rr = rhS / (2f * kotlin.math.sin(Math.toRadians(25.0)).toFloat())
+                    for (kr in out) {
+                        if (kr.row >= 3) { kr.r.top = keysTop + 2 * rhS; kr.r.bottom = keysTop + 3 * rhS; continue }
+                        val o = kr.row - (1f - rollPos)
+                        val phi = Math.toRadians(((o - 0.5f) * 50f).toDouble())
+                        val cv = kotlin.math.cos(phi).toFloat()
+                        val cy = mid + rr * kotlin.math.sin(phi).toFloat()
+                        val hk = rhS * cv.coerceAtLeast(0f) / c25
+                        kr.r.top = cy - hk / 2; kr.r.bottom = cy + hk / 2
+                        kr.depth = (1f - cv / c25).coerceIn(0f, 1f)
+                    }
+                    out.removeAll { it.row < 3 && it.r.height() < dp(4f) }
                 }
                 if (a > 0f) {
                     val cx = (kbL + kbR) / 2f; val half = kbW() / 2f
@@ -369,6 +413,21 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     // ---- drawing -----------------------------------------------------------------------------
     private lateinit var t: KbTheme
+    private var auroraCols = IntArray(4)
+    private var auroraKey = ""
+    private val auroraT0 = now()
+    /** The aurora drifts very slowly; it only advances when the keyboard is redrawn anyway. */
+    private fun auroraTime() = ((now() - auroraT0) / 1000f) * 0.25f
+    private fun updateAurora() {
+        val key = "${t.dark}${Pal.shown}${Prefs.colorSource(context)}"
+        if (key == auroraKey) return
+        auroraKey = key
+        fun col(id: Int) = Pal.color(context, id)
+        auroraCols = if (t.dark) intArrayOf(col(android.R.color.system_accent1_600), col(android.R.color.system_accent3_600),
+                col(android.R.color.system_accent2_700), col(android.R.color.system_neutral1_900))
+            else intArrayOf(col(android.R.color.system_accent1_200), col(android.R.color.system_accent3_200),
+                col(android.R.color.system_accent2_100), col(android.R.color.system_neutral1_50))
+    }
 
     override fun onDraw(c: Canvas) {
         try { drawAll(c) } catch (e: Throwable) {
@@ -387,7 +446,15 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val exitP = if (exitAt != 0L) ease(prog(exitAt, 160)) else 0f
         if (exitAt != 0L) animating = true
         if (drawBg) c.drawColor(t.bg)
-        if (t.glass == 1) c.drawRect(0f, 0f, width.toFloat(), (height - navInset).toFloat(), grain)
+        if (t.glass > 0) {
+            updateAurora()
+            GlassFx.drawAurora(c, width.toFloat(), height.toFloat(), auroraTime(), auroraCols, if (t.glass == 1) 0.92f else 0.95f)
+            if (t.glass == 1) {   // frost: milky veil + grain over the colours
+                fill.color = if (t.dark) Color.BLACK.alpha(70) else Color.WHITE.alpha(115)
+                c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
+                c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), grain)
+            }
+        }
         if (t.glass == 2) liquidSheet(c)
 
         // magnet eases toward its target
@@ -477,7 +544,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         else -> t.mod
     }
 
-    private fun drawKey(c: Canvas, kr: KR, press: Float, alpha: Float, dy: Float) {
+    private fun drawKey(c: Canvas, kr: KR, press: Float, alpha0: Float, dy: Float) {
+        val alpha = if (t.glass == 2) alpha0 else alpha0 * (1f - kr.depth * 0.75f)
         if (alpha <= 0.01f) return
         val k = kr.key
         if (k.t == T.CHAR && k.label == " ") return
@@ -487,10 +555,22 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val s = if (t.glass == 2) 1f + 0.07f * press else 1f - 0.03f * press
         if (s != 1f) c.scale(s, s, r.centerX(), r.centerY())
         val rad = min(dp(t.radiusDp), r.height() / 2)
+        if (kr.depth > 0f) c.translate(0f, 0f)
+        if (t.glass == 2 && k.t != T.ENTER) {
+            fill.color = Color.BLACK.alpha(if (t.dark) 50 else 26).mul(alpha)
+            c.drawRoundRect(r.left, r.top + dp(2f), r.right, r.bottom + dp(2f), rad, rad, fill)
+            GlassFx.drawLiquidKey(c, r, rad, press, t.dark, width.toFloat(), height.toFloat(), auroraTime(), auroraCols,
+                alpha * (1f - kr.depth * 0.6f))
+            if (k.t == T.SHIFT && shiftLevel() > 0f) { fill.color = t.accent.alpha((90 * shiftLevel()).toInt()); c.drawRoundRect(r, rad, rad, fill) }
+            drawLabel(c, k, r, alpha * (1f - kr.depth * 0.8f))
+            c.restore()
+            return
+        }
         if (t.glass == 2) {
             fill.color = Color.BLACK.alpha(if (t.dark) 40 else 18).mul(alpha)
             c.drawRoundRect(r.left, r.top + dp(1.5f), r.right, r.bottom + dp(1.5f), rad, rad, fill)
         }
+        if (kr.depth > 0f) { fill.color = Color.BLACK.alpha((140 * kr.depth).toInt()); }
         fill.color = keyFill(k).mul(alpha)
         c.drawRoundRect(r, rad, rad, fill)
         if (press > 0f) {
@@ -918,9 +998,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     }
 
     private fun hit(x: Float, y: Float): KR? {
-        keys.firstOrNull { it.r.contains(x, y) }?.let { return it }
+        keys.firstOrNull { it.depth < 0.35f && it.r.contains(x, y) }?.let { return it }
         if (y < keysTop - dp(4f)) return null
-        return keys.minByOrNull { k ->
+        return keys.filter { it.depth < 0.35f }.minByOrNull { k ->
             val dx = if (x < k.r.left) k.r.left - x else if (x > k.r.right) x - k.r.right else 0f
             val dy = if (y < k.r.top) k.r.top - y else if (y > k.r.bottom) y - k.r.bottom else 0f
             dx * dx + dy * dy * 4
@@ -1042,6 +1122,14 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                     val s = pop.rects.indexOfFirst { p.x >= it.left && p.x < it.right }
                     val sel = if (s >= 0) s else if (p.x < pop.rects.first().left) 0 else pop.items.size - 1
                     if (sel != pop.sel) { pop.sel = sel; l.feedback(); invalidate() }
+                } else if (rolling || (rollOn() && mode == Mode.LETTERS && kr.key.t == T.CHAR &&
+                        abs(p.y - p.y0) > dp(22f) && abs(p.y - p.y0) > abs(p.x - p.x0) * 1.5f)) {
+                    if (!rolling) {
+                        rolling = true; rollAnim?.cancel(); rollStart = rollPos; rollY0 = p.y
+                        removeCallbacks(longPress); pressUp(kr); previewKR = null
+                    }
+                    rollPos = (rollStart - (p.y - rollY0) / (keysH / 3f)).coerceIn(-0.15f, 1.15f)
+                    relayout()
                 } else if (kr.key.t == T.SPACE) {
                     val step = dp(14f)
                     if (!spaceMoved && abs(p.x - p.x0) > dp(16f)) { spaceMoved = true; removeCallbacks(longPress); spaceAnchor = p.x }
@@ -1070,6 +1158,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 pressedEmoji?.let { em -> pressedEmoji = null; l.onEmoji(em); invalidate(); return true }
                 pressedSlot?.let { s -> pressedSlot = null; invalidate(); stripTap(s); return true }
                 val p = ptrs.remove(id) ?: return true
+                if (rolling && id == primary) { rolling = false; primary = -1; rollTo(if (rollPos > 0.5f) 1f else 0f); return true }
                 val kr = p.kr ?: return true
                 pressUp(kr)
                 if (id == primary) {
@@ -1159,7 +1248,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val prior = l.prior()
         var best = kr; var bestScore = -1.0
         for (k in keys) {
-            if (k.key.t != T.CHAR || k.key.label.length != 1 || !k.key.label[0].isLetter()) continue
+            if (k.key.t != T.CHAR || k.key.label.length != 1 || !k.key.label[0].isLetter() || k.depth >= 0.35f) continue
             val dx = (tx - k.r.centerX()) / (kw * 0.55f); val dy = (ty - k.r.centerY()) / (kh * 0.6f)
             val d2 = (dx * dx + dy * dy).toDouble()
             if (d2 > 4.0) continue
@@ -1206,8 +1295,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (kr.key.t == T.DEL && now() - lastSampleAt < 1500) lastSample = null
         val k = kr.key
         when (k.t) {
-            T.CHAR -> l.onText(caseOf(k.text))
-            T.SPACE -> if (!spaceMoved) l.onSpace()
+            T.CHAR -> { l.onText(caseOf(k.text)); post { smartRoll() } }
+            T.SPACE -> if (!spaceMoved) { l.onSpace(); if (rollOn() && Prefs.smartRoll(context)) rollTo(1f) }
             T.ENTER -> l.onEnter()
             T.SYM -> { mode = Mode.SYM; l.onModeChanged() }
             T.SYM2 -> { mode = Mode.SYM2; l.onModeChanged() }

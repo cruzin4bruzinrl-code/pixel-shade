@@ -37,6 +37,10 @@ object Prefs {
     fun offL(c: Context) = sp(c).getFloat("offL", 0f)
     fun offR(c: Context) = sp(c).getFloat("offR", 0f)
     fun setHandOffsets(c: Context, l: Float, r: Float) = sp(c).edit().putFloat("offL", l).putFloat("offR", r).apply()
+    fun rollRows(c: Context) = b(c, "rollRows", false)
+    fun setRollRows(c: Context, v: Boolean) = setB(c, "rollRows", v)
+    fun smartRoll(c: Context) = b(c, "smartRoll", true)
+    fun setSmartRoll(c: Context, v: Boolean) = setB(c, "smartRoll", v)
     fun oneHand(c: Context) = b(c, "oneHand", false)
     fun setOneHand(c: Context, v: Boolean) = setB(c, "oneHand", v)
     /** 1 = docked right (right thumb), 0 = left */

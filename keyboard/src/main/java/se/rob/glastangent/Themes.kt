@@ -62,7 +62,15 @@ object Themes {
             else -> if (n) KbTheme(n1_900, n1_800, a2_700, n1_50, a2_100, a1_200, a1_800, 0x33FFFFFF, n1_700, n1_50, n2_200, 0, 0, 8f, true)
                 else KbTheme(n1_100, n1_10, a2_100, n1_900, n1_900, a1_600, Color.WHITE, 0x1F000000, n1_10, n1_900, n2_600, 0, 0, 8f, false)
         }
-        if (t.glass == 0 || blurOk) return t
+        if (t.glass > 0) {
+            // the keyboard paints its own aurora backdrop; the window tint only fills the nav-bar strip
+            val base = if (t.dark) Pal.color(c, android.R.color.system_neutral1_900) else Pal.color(c, android.R.color.system_neutral1_50)
+            val keyCol = if (idx == FROSTED) (if (n) Color.WHITE.alpha(34) else Color.WHITE.alpha(150)) else t.key
+            val modCol = if (idx == FROSTED) (if (n) Color.WHITE.alpha(18) else Color.WHITE.alpha(85)) else t.mod
+            return KbTheme(base.alpha(if (idx == FROSTED) 245 else 240), keyCol, modCol, t.text, t.modText, t.accent, t.accentText, t.pressed,
+                t.popup, t.popupText, t.hint, t.blurDp, t.glass, t.radiusDp, t.dark)
+        }
+        if (blurOk) return t
         // Blur off (battery saver etc.): thicken the tint so the keys stay readable.
         val solid = if (t.dark) 0xFF1F1F22.toInt() else 0xFFECEEF2.toInt()
         return KbTheme(solid.alpha(240), t.key, t.mod, t.text, t.modText, t.accent, t.accentText, t.pressed, t.popup, t.popupText,

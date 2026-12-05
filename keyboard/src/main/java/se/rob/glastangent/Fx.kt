@@ -96,3 +96,107 @@ object Fx {
         c.restore()
     }
 }
+
+/**
+ * Real glass for the keyboard: a soft aurora in the wallpaper's colours as the keyboard's own
+ * backdrop, and keys that act as lenses over it (refraction, chromatic edges, specular rim, inner
+ * shadow) for liquid glass, or a milky frost for frosted glass.
+ */
+object GlassFx {
+    private const val BG = """
+        uniform float2 size;
+        uniform float time;
+        uniform half3 c1;
+        uniform half3 c2;
+        uniform half3 c3;
+        uniform half3 base;
+        half3 bgAt(float2 p) {
+            float k = size.y;
+            float2 uv = p / k;
+            float ar = size.x / k;
+            float2 a = float2(0.22 * ar + 0.06 * sin(time * 0.31), 0.25 + 0.05 * cos(time * 0.23));
+            float2 b = float2(0.80 * ar + 0.05 * cos(time * 0.27), 0.65 + 0.06 * sin(time * 0.19));
+            float2 c = float2(0.50 * ar + 0.08 * sin(time * 0.17), 1.05);
+            half3 col = base;
+            col = mix(col, c1, smoothstep(0.85, 0.0, length(uv - a)) * 0.9);
+            col = mix(col, c2, smoothstep(0.80, 0.0, length(uv - b)) * 0.85);
+            col = mix(col, c3, smoothstep(0.90, 0.0, length(uv - c)) * 0.7);
+            return col;
+        }
+    """
+
+    private const val AURORA = BG + """
+        uniform float alpha;
+        half4 main(float2 p) { half3 c = bgAt(p); return half4(c * alpha, alpha); }
+    """
+
+    private const val LIQUID = BG + """
+        uniform float4 rect;
+        uniform float rad;
+        uniform float press;
+        uniform float dark;
+        uniform float alpha;
+        half4 main(float2 p) {
+            float2 c = (rect.xy + rect.zw) * 0.5;
+            float2 hs = (rect.zw - rect.xy) * 0.5;
+            float2 q = abs(p - c) - (hs - rad);
+            float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
+            float aa = clamp(0.5 - d, 0.0, 1.0);
+            if (aa <= 0.0) return half4(0.0);
+            float inner = clamp(-d / (min(hs.x, hs.y) * 0.85), 0.0, 1.0);
+            float2 nn = (p - c) / max(hs, float2(1.0));
+            float bend = pow(1.0 - inner, 2.2);
+            // lens: magnify the middle, bend the backdrop hard at the rim (more when pressed)
+            float mag = 0.86 - 0.08 * press;
+            float2 src = c + (p - c) * mag - nn * bend * (10.0 + 10.0 * press);
+            float2 dd = (p - c) * 0.012 * (0.5 + bend);
+            half3 col;
+            col.r = bgAt(src + dd).r;
+            col.g = bgAt(src).g;
+            col.b = bgAt(src - dd).b;
+            // glass body tint
+            col = mix(col, dark > 0.5 ? half3(0.12) : half3(1.0), 0.10 + 0.08 * press);
+            // light from the top left: specular sweep on the rim + soft sheen on top
+            float2 nd = normalize(nn + float2(0.0001));
+            float spec = pow(clamp(dot(nd, normalize(float2(-0.55, -0.85))), 0.0, 1.0), 4.0) * bend;
+            float back = pow(clamp(dot(nd, normalize(float2(0.6, 0.8))), 0.0, 1.0), 6.0) * bend;
+            float rim = (1.0 - smoothstep(0.6, 2.2, -d));
+            float sheen = smoothstep(0.0, 1.0, 1.0 - (p.y - rect.y) / (hs.y * 1.1)) * 0.10;
+            col += half3(spec * 0.75 + back * 0.30 + rim * 0.38 + sheen);
+            // inner shadow along the bottom edge gives thickness
+            col -= half3(clamp(nn.y, 0.0, 1.0) * bend * 0.18);
+            float a = aa * alpha;
+            return half4(clamp(col, 0.0, 1.0) * a, a);
+        }
+    """
+
+    private val aurora by lazy { RuntimeShader(AURORA) }
+    private val liquid by lazy { RuntimeShader(LIQUID) }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun setBg(s: RuntimeShader, w: Float, h: Float, time: Float, cols: IntArray) {
+        s.setFloatUniform("size", w, h)
+        s.setFloatUniform("time", time)
+        fun c(n: String, v: Int) = s.setFloatUniform(n, android.graphics.Color.red(v) / 255f, android.graphics.Color.green(v) / 255f, android.graphics.Color.blue(v) / 255f)
+        c("c1", cols[0]); c("c2", cols[1]); c("c3", cols[2]); c("base", cols[3])
+    }
+
+    fun drawAurora(c: Canvas, w: Float, h: Float, time: Float, cols: IntArray, alpha: Float) {
+        val s = aurora
+        setBg(s, w, h, time, cols); s.setFloatUniform("alpha", alpha)
+        paint.shader = s
+        c.drawRect(0f, 0f, w, h, paint)
+    }
+
+    fun drawLiquidKey(c: Canvas, r: RectF, rad: Float, press: Float, dark: Boolean, w: Float, h: Float, time: Float, cols: IntArray, alpha: Float) {
+        val s = liquid
+        setBg(s, w, h, time, cols)
+        s.setFloatUniform("rect", r.left, r.top, r.right, r.bottom)
+        s.setFloatUniform("rad", rad)
+        s.setFloatUniform("press", press)
+        s.setFloatUniform("dark", if (dark) 1f else 0f)
+        s.setFloatUniform("alpha", alpha)
+        paint.shader = s
+        c.drawRect(r.left - 1f, r.top - 1f, r.right + 1f, r.bottom + 1f, paint)
+    }
+}
