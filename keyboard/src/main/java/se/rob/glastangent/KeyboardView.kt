@@ -450,12 +450,12 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (drawBg) c.drawColor(t.bg)
         if (t.glass > 0) {
             updateAurora()
-            if (!GlassFx.drawAurora(c, width.toFloat(), height.toFloat(), auroraTime(), auroraCols, if (t.glass == 1) 0.92f else 0.95f)) {
+            if (!GlassFx.drawAurora(c, width.toFloat(), height.toFloat(), auroraTime(), auroraCols, if (t.glass == 1) 0.42f else 0.22f)) {
                 fill.color = auroraCols[3]; c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
                 GlassFx.error?.let { Crash.log(context, "shader", it) }
             }
             if (t.glass == 1) {   // frost: milky veil + grain over the colours
-                fill.color = if (t.dark) Color.BLACK.alpha(70) else Color.WHITE.alpha(115)
+                fill.color = if (t.dark) Color.BLACK.alpha(55) else Color.WHITE.alpha(85)
                 c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
                 c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), grain)
             }
@@ -472,12 +472,29 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (exitP > 0f) c.translate(0f, exitP * dp(28f))
         val dropped = dropP > 0.001f
         if (dropped) { updateDropMatrix(); c.concat(dropM) }
-        withAlpha(c, 1f - exitP) { drawStrip(c) }
+        val stripIn = if (modeAt != 0L && now() - modeAt < 260) { animating = true; ease(prog(modeAt, 220)) } else 1f
+        withAlpha(c, (1f - exitP) * (0.15f + 0.85f * stripIn)) { drawStrip(c) }
 
-        if (mode == Mode.GEMINI) gem.draw(c, t, 1f - exitP)
-        else if (mode == Mode.CLIP) clip.draw(c, t)
-        else if (mode == Mode.TOOLS) tools.draw(c, t)
+        if (panelMode()) {
+            // the keys melt away under the opening panel, the panel rises in
+            val mp0 = if (oldKeys.isEmpty() || now() - modeAt > 500) 1f else ease(prog(modeAt, 260))
+            if (mp0 < 1f) { animating = true; for (kr in oldKeys) drawKey(c, kr, 0f, (1f - mp0) * (1f - exitP), dp(10f) * mp0) } else oldKeys = emptyList()
+            c.save(); c.translate(0f, (1f - mp0) * dp(16f))
+            withAlpha(c, mp0 * (1f - exitP)) {
+                when (mode) { Mode.GEMINI -> gem.draw(c, t, 1f); Mode.CLIP -> clip.draw(c, t); else -> tools.draw(c, t) }
+            }
+            c.restore()
+        }
         else {
+            fadePanel?.let { fp ->
+                val fpP = ease(prog(fadePanelAt, 240))
+                if (fpP >= 1f) fadePanel = null else {
+                    animating = true
+                    c.save(); c.translate(0f, fpP * dp(14f))
+                    withAlpha(c, 1f - fpP) { when (fp) { Mode.GEMINI -> gem.draw(c, t, 1f); Mode.CLIP -> clip.draw(c, t); Mode.TOOLS -> tools.draw(c, t); else -> {} } }
+                    c.restore()
+                }
+            }
             if (mode == Mode.EMOJI) drawEmoji(c)
             val mp = if (oldKeys.isEmpty() || now() - modeAt > 500) 1f else ease(prog(modeAt, 220))
             if (mp < 1f) {
@@ -988,7 +1005,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private fun panelMode() = mode == Mode.GEMINI || mode == Mode.CLIP || mode == Mode.TOOLS
     fun openClip() { clip.open(); mode = Mode.CLIP }
     fun openTools() { tools.open(); mode = Mode.TOOLS }
-    fun closePanel() { mode = Mode.LETTERS; l.onModeChanged() }
+    private var fadePanel: Mode? = null
+    private var fadePanelAt = 0L
+    fun closePanel() { fadePanel = mode; fadePanelAt = now(); mode = Mode.LETTERS; l.onModeChanged() }
 
     // ---- Gemini panel ------------------------------------------------------------------------
     internal val gem = GeminiPanel(this)

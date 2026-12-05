@@ -30,7 +30,9 @@ internal class ClipPanel(private val v: KeyboardView) {
         var tx = 0f; var ty = 0f
         var swipe = 0f; var flyAt = 0L; var outAt = 0L; var outDir = 1f; var bounceAt = 0L
         var layout: StaticLayout? = null
+        var press = 0f
     }
+    private var lastFrame = 0L
     private var cards = ArrayList<Card>()
     private var openAt = 0L
     private var scroll = 0f
@@ -89,8 +91,15 @@ internal class ClipPanel(private val v: KeyboardView) {
 
     fun draw(c: Canvas, t: KbTheme) {
         val a = area
-        // physics: fling
-        if (pressed == null && abs(vel) > 0.02f) { scroll = (scroll - vel * 16f).coerceIn(0f, max(0f, contentH - a.height())); vel *= 0.92f }
+        // time-based physics: fling with friction, elastic edges
+        val t1 = now(); val dt = (if (lastFrame == 0L) 16L else (t1 - lastFrame)).coerceIn(1L, 40L).toFloat(); lastFrame = t1
+        val follow = 1f - kotlin.math.exp(-dt / 70f)        // smooth follow, same feel at any frame rate
+        val maxS = max(0f, contentH - a.height())
+        if (pressed == null || !scrolling) {
+            if (abs(vel) > 0.01f) { scroll -= vel * dt; vel *= kotlin.math.exp(-dt / 320f) }
+            if (scroll < 0f) { scroll += (0f - scroll) * (1f - kotlin.math.exp(-dt / 90f)); vel *= 0.7f }
+            if (scroll > maxS) { scroll += (maxS - scroll) * (1f - kotlin.math.exp(-dt / 90f)); vel *= 0.7f }
+        }
         // masonry layout targets
         val gap = dp(8f); val colW = (a.width() - gap) / 2f
         val colY = floatArrayOf(0f, 0f)
@@ -109,7 +118,7 @@ internal class ClipPanel(private val v: KeyboardView) {
             colY[col] += cd.h + gap
         }
         contentH = max(colY[0], colY[1])
-        cards.removeAll { it.outAt != 0L && prog(it.outAt, 260) >= 1f }
+        cards.removeAll { it.outAt != 0L && prog(it.outAt, 340) >= 1f }
         c.save(); c.clipRect(a.left - dp(4f), a.top, a.right + dp(4f), a.bottom)
         if (cards.isEmpty()) {
             v.text.typeface = v.gsfMed; v.text.textSize = dp(16f); v.text.color = t.text
@@ -119,16 +128,18 @@ internal class ClipPanel(private val v: KeyboardView) {
         }
         cards.forEachIndexed { i, cd ->
             if (cd.x.isNaN()) { cd.x = cd.tx; cd.y = cd.ty }
-            cd.x += (cd.tx - cd.x) * 0.22f; cd.y += (cd.ty - cd.y) * 0.22f
-            val enter = ease(((now() - openAt - i * 40).toFloat() / 380f).coerceIn(0f, 1f))
+            cd.x += (cd.tx - cd.x) * follow; cd.y += (cd.ty - cd.y) * follow
+            val pt = if (pressed === cd && !swiping && !scrolling) 1f else 0f
+            cd.press += (pt - cd.press) * (1f - kotlin.math.exp(-dt / 60f))
+            val enter = ease(((now() - openAt - min(i, 10) * 45).toFloat() / 460f).coerceIn(0f, 1f))
             var alpha = enter
             var sx = 0.9f + 0.1f * enter
             var dx = cd.swipe; var dyy = (1f - enter) * dp(26f)
             var rot = cd.swipe * 0.04f
-            if (cd.outAt != 0L) { val p = ease(prog(cd.outAt, 260)); dx = cd.swipe + cd.outDir * a.width() * p; alpha *= 1f - p; rot = dx * 0.05f }
-            if (cd.flyAt != 0L) { val p = ease(prog(cd.flyAt, 240)); sx *= 1f - 0.55f * p; dyy -= (cd.y - scroll + dp(80f)) * p; alpha *= 1f - p }
+            if (cd.outAt != 0L) { val p = ease(prog(cd.outAt, 340)); dx = cd.swipe + cd.outDir * a.width() * 0.9f * p; alpha *= 1f - p; rot = dx * 0.035f }
+            if (cd.flyAt != 0L) { val p = ease(prog(cd.flyAt, 320)); sx *= 1f - 0.5f * p; dyy -= (cd.y - scroll + dp(90f)) * p; alpha *= 1f - p * p }
             if (cd.bounceAt != 0L) { val p = prog(cd.bounceAt, 420); sx *= 1f + 0.06f * sin(p * Math.PI.toFloat() * 3f) * (1f - p) }
-            if (pressed === cd && !swiping && !scrolling) sx *= 0.97f
+            sx *= 1f - 0.035f * cd.press
             val r = RectF(cd.x + dx, a.top + cd.y - scroll + dyy, cd.x + dx + cd.w, a.top + cd.y - scroll + dyy + cd.h)
             if (r.bottom < a.top - dp(40f) || r.top > a.bottom + dp(40f)) return@forEachIndexed
             c.save()
@@ -136,8 +147,12 @@ internal class ClipPanel(private val v: KeyboardView) {
             c.scale(sx, sx, r.centerX(), r.centerY())
             val rad = dp(18f)
             v.fill.color = t.key.alpha(((t.key ushr 24) * alpha).toInt().coerceAtLeast((40 * alpha).toInt()))
-            v.fill.setShadowLayer(dp(8f), 0f, dp(3f), Color.BLACK.alpha((50 * alpha).toInt()))
-            c.drawRoundRect(r, rad, rad, v.fill); v.fill.clearShadowLayer()
+            val keep = v.fill.color
+            v.fill.color = Color.BLACK.alpha((26 * alpha).toInt())
+            c.drawRoundRect(r.left, r.top + dp(3f), r.right, r.bottom + dp(3f), rad, rad, v.fill)
+            v.fill.color = keep
+            c.drawRoundRect(r, rad, rad, v.fill)
+            if (cd.press > 0.01f) { v.fill.color = t.pressed.alpha(((t.pressed ushr 24) * cd.press).toInt()); c.drawRoundRect(r, rad, rad, v.fill) }
             if (t.glass == 2) v.liquidRim(c, r, rad, false, alpha)
             if (cd.clip.pinned) { // living colour edge on pinned cards
                 val ang = (now() % 4000) / 4000f * 360f
@@ -185,8 +200,11 @@ internal class ClipPanel(private val v: KeyboardView) {
                 }
                 if (swiping) pressed?.swipe = dx
                 if (scrolling) {
-                    val t1 = now(); vel = (e.y - lastY) / max(1L, t1 - lastT).toFloat()
-                    scroll = (scroll - (e.y - lastY)).coerceIn(0f, max(0f, contentH - a.height()))
+                    val t1 = now(); val inst = (e.y - lastY) / max(1L, t1 - lastT).toFloat()
+                    vel = vel * 0.6f + inst * 0.4f
+                    val maxS = max(0f, contentH - a.height())
+                    val over = scroll < 0f || scroll > maxS
+                    scroll -= (e.y - lastY) * (if (over) 0.4f else 1f)      // rubber band past the ends
                     lastY = e.y; lastT = t1
                 }
                 v.invalidate()
@@ -208,10 +226,10 @@ internal class ClipPanel(private val v: KeyboardView) {
                         else springBack(cd)
                     } else if (!scrolling && !longFired && e.actionMasked == MotionEvent.ACTION_UP) {
                         cd.flyAt = now(); v.listener.feedback()
-                        v.postDelayed({ v.listener.clipPaste(cd.clip.text); v.closePanel() }, 230)
+                        v.postDelayed({ v.listener.clipPaste(cd.clip.text); v.closePanel() }, 300)
                     }
                 }
-                if (scrolling) vel = -vel
+                if (!scrolling) vel = 0f
                 swiping = false; scrolling = false
                 v.invalidate()
             }
@@ -221,7 +239,7 @@ internal class ClipPanel(private val v: KeyboardView) {
     private fun springBack(cd: Card) {
         val from = cd.swipe
         android.animation.ValueAnimator.ofFloat(1f, 0f).apply {
-            duration = 320; interpolator = android.view.animation.OvershootInterpolator(2f)
+            duration = 420; interpolator = android.view.animation.OvershootInterpolator(1.6f)
             addUpdateListener { cd.swipe = from * (it.animatedValue as Float); v.invalidate() }
             start()
         }

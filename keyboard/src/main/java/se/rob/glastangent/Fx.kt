@@ -165,7 +165,9 @@ object GlassFx {
             col += half3(spec * 0.75 + back * 0.30 + rim * 0.38 + sheen);
             // inner shadow along the bottom edge gives thickness
             col -= half3(clamp(nn.y, 0.0, 1.0) * bend * 0.18);
-            float a = aa * alpha;
+            // real glass: clear in the middle so what is behind shows through, denser at the rim
+            float body = mix(0.38, 1.0, bend) + spec * 0.4 + rim * 0.5;
+            float a = aa * alpha * clamp(body, 0.0, 1.0);
             return half4(clamp(col, 0.0, 1.0) * a, a);
         }
     """

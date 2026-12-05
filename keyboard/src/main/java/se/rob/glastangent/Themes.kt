@@ -67,7 +67,7 @@ object Themes {
             val base = if (t.dark) Pal.color(c, android.R.color.system_neutral1_900) else Pal.color(c, android.R.color.system_neutral1_50)
             val keyCol = if (idx == FROSTED) (if (n) Color.WHITE.alpha(34) else Color.WHITE.alpha(150)) else t.key
             val modCol = if (idx == FROSTED) (if (n) Color.WHITE.alpha(18) else Color.WHITE.alpha(85)) else t.mod
-            return KbTheme(base.alpha(if (idx == FROSTED) 245 else 240), keyCol, modCol, t.text, t.modText, t.accent, t.accentText, t.pressed,
+            return KbTheme(base.alpha(if (idx == FROSTED) 110 else 40), keyCol, modCol, t.text, t.modText, t.accent, t.accentText, t.pressed,
                 t.popup, t.popupText, t.hint, t.blurDp, t.glass, t.radiusDp, t.dark)
         }
         if (blurOk) return t
