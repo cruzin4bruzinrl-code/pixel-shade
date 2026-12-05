@@ -158,6 +158,57 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         l.feedback(true)
     }
 
+    // Magnetic thumb zone (signed: + right thumb, − left thumb), eased toward its target every frame
+    private var magCur = 0f
+    private var offL = Float.NaN
+    private var offR = Float.NaN
+    private fun magTarget(): Float {
+        if (landscape()) return 0f
+        val st = Prefs.magnetStrength(context)
+        return when (Prefs.magnetHand(context)) {
+            1 -> st; 2 -> -st; 3 -> 0f
+            else -> { if (offL.isNaN()) { offL = Prefs.offL(context); offR = Prefs.offR(context) }
+                ((offL + offR) * 5f).coerceIn(-1f, 1f) * st }
+        }
+    }
+
+    // Drop keyboard: pull it down from the top and it sinks toward your thumb like a droplet (spring physics)
+    private var dropP = 0f
+    private var dropV = 0f
+    private var dropTarget = 0f
+    private var dropSim = false
+    private var lastSimT = 0L
+    private var dropDrag = false
+    private var lifting = false
+    private var stripTouch = false
+    private var stripDownY = 0f
+    private var dropStart = 0f
+    private var lastDragY = 0f
+    private var lastDragT = 0L
+    private val dropM = Matrix()
+    private val dropInv = Matrix()
+    private fun dropRight() = if (oneOn()) sideP >= 0.5f else when (Prefs.magnetHand(context)) { 2 -> false; 1 -> true; else -> magCur >= 0f }
+    private fun updateDropMatrix() {
+        val s0 = 1f - 0.25f * dropP
+        val st = (dropV * 0.05f).coerceIn(-0.08f, 0.08f)       // droplet stretch from the motion
+        val px = if (dropRight()) kbR else kbL
+        val py = keysTop + keysH
+        dropM.reset(); dropM.setScale(s0 * (1f - st), s0 * (1f + st), px, py)
+        dropM.invert(dropInv)
+    }
+    private fun animateDrop(target: Float) {
+        dropTarget = target; dropSim = true; lastSimT = now(); l.feedback(true); invalidate()
+    }
+    private fun stepDrop() {
+        if (!dropSim) return
+        val t1 = now(); val dt = ((t1 - lastSimT) / 1000f).coerceIn(0f, 0.033f); lastSimT = t1
+        val k = 230f; val damp = 15f
+        dropV += (-k * (dropP - dropTarget) - damp * dropV) * dt
+        dropP += dropV * dt
+        if (abs(dropP - dropTarget) < 0.002f && abs(dropV) < 0.02f) { dropP = dropTarget; dropV = 0f; dropSim = false }
+        animating = true
+    }
+
     // Tumbåge: rows bend into a gentle smile that follows both thumbs' natural sweep
     private var arc = -1f
     private var arcCommitted = -1f
@@ -206,18 +257,29 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 val halfU = layout.units / 2f
                 val halfW = (full - g) / 2f
                 val su = halfW / halfU
-                fun pos(u: Float) = if (g <= 0f) kbL + side + u * (full / layout.units)
+                val mg = if (splittable()) magCur else 0f
+                val ma = abs(mg)
+                // Magnetic thumb zone: a smooth, monotonic warp – far keys glide toward the thumb, near keys grow a little
+                fun wx(f: Float): Float {
+                    if (ma < 0.001f) return f
+                    val a0 = 0.08f * ma; val pw = 1f + 0.5f * ma
+                    return if (mg > 0f) a0 + (1f - a0) * f.pow(pw) else 1f - (a0 + (1f - a0) * (1f - f).pow(pw))
+                }
+                fun wy(f: Float): Float = if (ma < 0.001f) f else f.pow(1f + 0.28f * ma)
+                val rowsTotal = rh * rows.size
+                fun pos(u: Float) = if (g <= 0f) kbL + side + full * wx(u / layout.units)
                     else if (u <= halfU) side + u * su else side + halfW + g + (u - halfU) * su
                 rows.forEachIndexed { ri, row ->
                     val units = row.sumOf { it.w.toDouble() }.toFloat()
                     var u = (layout.units - units) / 2f
-                    val top = keysTop + ri * rh
+                    val top = keysTop + rowsTotal * wy(ri.toFloat() / rows.size)
+                    val bot = keysTop + rowsTotal * wy((ri + 1f) / rows.size)
                     row.forEach { k ->
                         val u0 = u; val u1 = u + k.w
                         if (g > 0f && u0 < halfU - 0.01f && u1 > halfU + 0.01f) {
-                            out += KR(k, RectF(pos(u0), top, side + halfW, top + rh), ri)
-                            out += KR(k, RectF(side + halfW + g, top, pos(u1), top + rh), ri)
-                        } else out += KR(k, RectF(pos(u0), top, pos(u1), top + rh), ri)
+                            out += KR(k, RectF(pos(u0), top, side + halfW, bot), ri)
+                            out += KR(k, RectF(side + halfW + g, top, pos(u1), bot), ri)
+                        } else out += KR(k, RectF(pos(u0), top, pos(u1), bot), ri)
                         u = u1
                     }
                 }
@@ -328,8 +390,16 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (t.glass == 1) c.drawRect(0f, 0f, width.toFloat(), (height - navInset).toFloat(), grain)
         if (t.glass == 2) liquidSheet(c)
 
+        // magnet eases toward its target
+        val mt = magTarget()
+        if (abs(mt - magCur) > 0.003f) { magCur += (mt - magCur) * 0.06f; relayout(); animating = true }
+        stepDrop()
+        if (dropP > 0.001f || dropDrag) animating = true
+
         c.save()
         if (exitP > 0f) c.translate(0f, exitP * dp(28f))
+        val dropped = dropP > 0.001f
+        if (dropped) { updateDropMatrix(); c.concat(dropM) }
         withAlpha(c, 1f - exitP) { drawStrip(c) }
 
         if (mode == Mode.GEMINI) gem.draw(c, t, 1f - exitP)
@@ -349,10 +419,21 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             drawSidePanel(c)
         }
         c.restore()
+        if (dropped) drawDropHandle(c)
         if (presses.values.any { !(it.down && prog(it.t0, 60) >= 1f) && !(!it.down && prog(it.t0, 200) >= 1f) }) animating = true
         presses.entries.removeAll { !it.value.down && prog(it.value.t0, 200) >= 1f }
         if (prog(shiftAt, 140) < 1f || prog(stripAt, 180) < 1f) animating = true
         if (animating) postInvalidateOnAnimation()
+    }
+
+    /** Grab handle in the space the dropped keyboard left behind: drag it up or tap to lift it back. */
+    private fun drawDropHandle(c: Canvas) {
+        val b = RectF(0f, 0f, width.toFloat(), keysTop + keysH); dropM.mapRect(b)
+        val a = dropP.coerceIn(0f, 1f)
+        val cx = b.centerX(); val y = b.top - dp(14f)
+        if (y < dp(6f)) return
+        fill.color = t.hint.alpha((200 * a).toInt())
+        c.drawRoundRect(cx - dp(22f), y - dp(2.5f), cx + dp(22f), y + dp(2.5f), dp(2.5f), dp(2.5f), fill)
     }
 
     /** Rows rise in one after another when the keyboard opens (row -1 = the strip). */
@@ -856,6 +937,53 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (mode != Mode.GEMINI && handleDrop(e)) return true
+        if (dropP > 0.001f) {
+            val ev = MotionEvent.obtain(e); ev.transform(dropInv)
+            val res = touchInner(ev); ev.recycle(); return res
+        }
+        return touchInner(e)
+    }
+
+    private fun handleDrop(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                dropDrag = false; lifting = false
+                if (dropP > 0.5f) {
+                    val b = RectF(0f, 0f, width.toFloat(), keysTop + keysH); dropM.mapRect(b)
+                    if (!b.contains(e.x, e.y)) { lifting = true; stripDownY = e.y; dropStart = dropP; return true }
+                }
+                val pt = floatArrayOf(e.x, e.y)
+                if (dropP > 0.001f) dropInv.mapPoints(pt)
+                stripTouch = pt[1] < keysTop && !soundPanel
+                stripDownY = e.y; dropStart = dropP; lastDragY = e.y; lastDragT = now()
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (e.pointerCount > 1) return dropDrag
+                if (lifting || (stripTouch && !volDrag && abs(e.y - stripDownY) > dp(14f))) {
+                    if (!dropDrag) { dropDrag = true; pressedSlot = null; dropSim = false; stripDownY = e.y; dropStart = dropP }
+                    val t1 = now(); val dt = ((t1 - lastDragT) / 1000f).coerceAtLeast(0.001f)
+                    val np = (dropStart + (e.y - stripDownY) / dp(170f)).coerceIn(-0.05f, 1.1f)
+                    dropV = ((np - dropP) / dt).coerceIn(-12f, 12f)
+                    dropP = np; lastDragY = e.y; lastDragT = t1
+                    invalidate(); return true
+                }
+                return dropDrag
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val was = dropDrag || lifting
+                if (dropDrag) animateDrop(if (dropP + dropV * 0.12f > 0.4f) 1f else 0f)
+                else if (lifting) animateDrop(0f)
+                dropDrag = false; lifting = false; stripTouch = false
+                return was
+            }
+        }
+        return false
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun touchInner(e: MotionEvent): Boolean {
         if (mode == Mode.GEMINI) { gem.touch(e); return true }
         if ((resizing || pressedSide != null || e.actionMasked == MotionEvent.ACTION_DOWN) && sideTouch(e)) return true
         when (e.actionMasked) {
@@ -1051,7 +1179,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private fun sample(p: Ptr, kr: KR) {
         if (kr.key.t != T.CHAR) return
         lastSample?.let { applySample(it) }
-        lastSample = floatArrayOf((p.x0 - kr.r.centerX()) / kr.r.width(), (p.y0 - kr.r.centerY()) / kr.r.height())
+        lastSample = floatArrayOf((p.x0 - kr.r.centerX()) / kr.r.width(), (p.y0 - kr.r.centerY()) / kr.r.height(),
+            ((kr.r.centerX() - kbL) / kbW()).coerceIn(0f, 1f))
         lastSampleAt = now()
     }
 
@@ -1060,9 +1189,18 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (kotlin.math.abs(s[0]) > 0.6f || kotlin.math.abs(s[1]) > 0.6f) return
         biasX = (biasX * 0.97f + s[0] * 0.03f).coerceIn(-0.25f, 0.25f)
         biasY = (biasY * 0.97f + s[1] * 0.03f).coerceIn(-0.25f, 0.25f)
+        // a thumb reaching far undershoots toward itself: that tells which hand is typing
+        if (offL.isNaN()) { offL = Prefs.offL(context); offR = Prefs.offR(context) }
+        if (s.size > 2) {
+            if (s[2] < 0.3f) offL = (offL * 0.96f + s[0] * 0.04f).coerceIn(-0.3f, 0.3f)
+            if (s[2] > 0.7f) offR = (offR * 0.96f + s[0] * 0.04f).coerceIn(-0.3f, 0.3f)
+        }
     }
 
-    fun saveBias() { if (!biasX.isNaN()) Prefs.setBias(context, biasX, biasY) }
+    fun saveBias() {
+        if (!biasX.isNaN()) Prefs.setBias(context, biasX, biasY)
+        if (!offL.isNaN()) Prefs.setHandOffsets(context, offL, offR)
+    }
 
     private fun commit(kr: KR) {
         if (kr.key.t == T.DEL && now() - lastSampleAt < 1500) lastSample = null

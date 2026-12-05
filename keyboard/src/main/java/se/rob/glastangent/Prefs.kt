@@ -29,6 +29,14 @@ object Prefs {
     /** Split keyboard gap as a fraction of the width (0 = whole). */
     fun split(c: Context) = sp(c).getFloat("split", 0f)
     fun setSplit(c: Context, v: Float) = sp(c).edit().putFloat("split", v).apply()
+    /** Magnet: 0 auto-detect hand, 1 right, 2 left, 3 off */
+    fun magnetHand(c: Context) = sp(c).getInt("magnetHand", 0)
+    fun setMagnetHand(c: Context, v: Int) = sp(c).edit().putInt("magnetHand", v).apply()
+    fun magnetStrength(c: Context) = sp(c).getFloat("magnetStrength", 0.7f)
+    fun setMagnetStrength(c: Context, v: Float) = sp(c).edit().putFloat("magnetStrength", v).apply()
+    fun offL(c: Context) = sp(c).getFloat("offL", 0f)
+    fun offR(c: Context) = sp(c).getFloat("offR", 0f)
+    fun setHandOffsets(c: Context, l: Float, r: Float) = sp(c).edit().putFloat("offL", l).putFloat("offR", r).apply()
     fun oneHand(c: Context) = b(c, "oneHand", false)
     fun setOneHand(c: Context, v: Boolean) = setB(c, "oneHand", v)
     /** 1 = docked right (right thumb), 0 = left */

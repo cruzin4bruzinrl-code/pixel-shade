@@ -121,6 +121,26 @@ class SettingsActivity : Activity() {
             c.addView(label("Integritet: Glastangent använder internet bara när du själv trycker på en Gemini-åtgärd. Då skickas bara den valda texten till Googles Gemini-tjänst. Allt annat du skriver stannar i telefonen. I lösenordsfält visas ingen Gemini-knapp.", 13f, fg2).apply { setPadding(0, dp(8f), 0, 0) })
         }
 
+        card("Magnetzon och dropp") { c ->
+            c.addView(label("Magnetzon: tangentbordet känner av vilken tumme du skriver med. Tangenterna långt bort glider mjukt närmare och de nära blir lite större. Med två tummar händer inget.\n\nDropp: dra nedåt i verktygsraden så sjunker hela tangentbordet ner mot tummen som en droppe. Dra upp eller tryck i den tomma ytan för att lyfta tillbaka det.", 14f, fg2))
+            c.addView(label("Hand", 15f, fg).apply { setPadding(0, dp(10f), 0, 0) })
+            val hg2 = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+            listOf("Automatisk", "Höger", "Vänster", "Av").forEachIndexed { i, n -> hg2.addView(RadioButton(this).apply { id = 7500 + i; text = n; setTextColor(fg) }) }
+            hg2.check(7500 + Prefs.magnetHand(this))
+            hg2.setOnCheckedChangeListener { _, id -> Prefs.setMagnetHand(this, id - 7500); preview.invalidate() }
+            c.addView(HorizontalScrollView(this).apply { addView(hg2) })
+            c.addView(label("Styrka", 15f, fg).apply { setPadding(0, dp(8f), 0, 0) })
+            c.addView(SeekBar(this).apply {
+                max = 100; progress = (Prefs.magnetStrength(this@SettingsActivity) * 100).toInt()
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) { Prefs.setMagnetStrength(this@SettingsActivity, p / 100f); preview.invalidate() } }
+                    override fun onStartTrackingTouch(sb: SeekBar) {}
+                    override fun onStopTrackingTouch(sb: SeekBar) {}
+                })
+            })
+            c.addView(button("Lär om vilken hand") { Prefs.setHandOffsets(this, 0f, 0f); Toast.makeText(this, "Nollställd", Toast.LENGTH_SHORT).show() })
+        }
+
         card("Enhandsläge") { c ->
             c.addView(label("Tryck på handen i tangentbordets verktygsrad. Tangentbordet krymper och dockar mot sidan där din tumme är. Pilen flyttar det till andra sidan, och du drar i kanten för att ändra bredden. Fyrkanten gör det fullbrett igen.", 14f, fg2))
             c.addView(switch("Enhandsläge på", Prefs.oneHand(this)) { Prefs.setOneHand(this, it); recreate() })
