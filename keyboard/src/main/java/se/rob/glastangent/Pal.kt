@@ -16,10 +16,25 @@ object Pal {
     @Volatile private var seed: Int? = null
     @Volatile private var pals: Array<TonalPalette>? = null
 
+    /** What the colours come from, shown in settings. */
+    @Volatile var status = ""
+    @Volatile var shown: Int? = null
+
     fun refresh(ctx: Context) {
-        val s = if (Prefs.wallColors(ctx)) try {
-            WallpaperManager.getInstance(ctx).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb()
-        } catch (_: Exception) { null } else null
+        val s = when (Prefs.colorSource(ctx)) {
+            0 -> {
+                val wm = WallpaperManager.getInstance(ctx)
+                val c = try { wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM) ?: wm.getWallpaperColors(WallpaperManager.FLAG_LOCK) } catch (_: Exception) { null }
+                // pick the most colourful of the wallpaper's main colours, like Monet's scoring
+                val cand = listOfNotNull(c?.primaryColor, c?.secondaryColor, c?.tertiaryColor).map { it.toArgb() }
+                val best = cand.maxByOrNull { Hct.fromInt(it).chroma.coerceAtMost(48.0) + if (it == cand.first()) 6.0 else 0.0 }
+                status = if (best == null) "Kunde inte läsa bakgrundsbildens färger – använder One UI:s palett" else "Från bakgrundsbilden"
+                best
+            }
+            1 -> { status = "Egen färg"; Prefs.customSeed(ctx) }
+            else -> { status = "One UI:s färgpalett"; null }
+        }
+        shown = s
         if (s == seed && (s == null || pals != null)) return
         seed = s
         pals = s?.let {
@@ -29,6 +44,15 @@ object Pal {
             arrayOf(tp(h.hue, maxOf(h.chroma, 36.0)), tp(h.hue, 16.0), tp(h.hue + 60.0, 24.0), tp(h.hue, 6.0), tp(h.hue, 8.0))
         }
     }
+
+    /** Seed colour from a picked image (Material quantizer + score, as Pixel's wallpaper picker does). */
+    fun seedFromBitmap(b: android.graphics.Bitmap): Int? = try {
+        val sc = minOf(1f, 128f / maxOf(b.width, b.height))
+        val sm = android.graphics.Bitmap.createScaledBitmap(b, maxOf(1, (b.width * sc).toInt()), maxOf(1, (b.height * sc).toInt()), true)
+        val px = IntArray(sm.width * sm.height); sm.getPixels(px, 0, sm.width, 0, 0, sm.width, sm.height)
+        val q = com.google.android.material.color.utilities.QuantizerCelebi.quantize(px, 128)
+        com.google.android.material.color.utilities.Score.score(q).firstOrNull()
+    } catch (_: Throwable) { null }
 
     /** id = android.R.color.system_<group>_<step>. */
     fun color(ctx: Context, id: Int): Int {

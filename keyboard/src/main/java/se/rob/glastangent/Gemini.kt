@@ -13,7 +13,7 @@ import java.net.URL
  * is your own and stays in the app's private storage.
  */
 object Gemini {
-    class Action(val id: String, val label: String, val prompt: String, val insert: Boolean = false)
+    class Action(val id: String, val label: String, val prompt: String, val insert: Boolean = false, val lang: String? = null)
 
     val actions = listOf(
         Action("better", "Förbättra", "Förbättra texten: tydligare, bättre flyt och korrekt grammatik. Behåll språk, ton och betydelse."),
@@ -29,7 +29,7 @@ object Gemini {
     val languages = listOf("Svenska", "Engelska", "Spanska", "Tyska", "Franska", "Italienska", "Polska", "Finska",
         "Arabiska", "Persiska", "Turkiska", "Ryska", "Ukrainska", "Somaliska", "Kinesiska", "Japanska")
 
-    fun translateAction(lang: String) = Action("tr", "Till " + lang.lowercase(), "Översätt texten till naturlig ${lang.lowercase()}.")
+    fun translateAction(lang: String) = Action("tr", "Till " + lang.lowercase(), "Översätt texten till naturlig ${lang.lowercase()}.", lang = lang)
 
     class Block(val ymin: Float, val xmin: Float, val ymax: Float, val xmax: Float, val text: String)
 
@@ -67,6 +67,25 @@ object Gemini {
                 }
                 main.post { done(out, null) }
             } catch (_: Exception) { main.post { done(null, "Kunde inte läsa svaret från Gemini.") } }
+        }.start()
+    }
+
+    /** Translates a list of texts in one request; returns the same number of strings. */
+    fun translateList(ctx: Context, texts: List<String>, lang: String, done: (List<String>?, String?) -> Unit) {
+        val key = Prefs.geminiKey(ctx)
+        if (key.isEmpty()) { done(null, "nokey"); return }
+        Thread {
+            val arr = JSONArray(); texts.forEach { arr.put(it) }
+            val prompt = "Översätt varje sträng i JSON-listan till naturlig ${lang.lowercase()}. Text som redan är på ${lang.lowercase()} " +
+                "lämnar du oförändrad. Svara ENBART med en JSON-lista med exakt ${texts.size} strängar i samma ordning.\n\n" + arr.toString()
+            val parts = JSONArray().put(JSONObject().put("text", prompt))
+            val r = withModels(ctx, key) { m -> call(key, m, parts, json = true, system = null) }
+            val res = r.first
+            val list = try {
+                res?.let { val a = JSONArray(it.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
+                    List(texts.size) { i -> a.optString(i, texts[i]).ifBlank { texts[i] } } }
+            } catch (_: Exception) { null }
+            main.post { if (list != null) done(list, null) else done(null, r.second ?: "Kunde inte läsa svaret från Gemini.") }
         }.start()
     }
 

@@ -15,8 +15,12 @@ object Prefs {
     fun setSuggest(c: Context, v: Boolean) = setB(c, "suggest", v)
     fun haptic(c: Context) = b(c, "haptic", true)
     fun setHaptic(c: Context, v: Boolean) = setB(c, "haptic", v)
-    fun sound(c: Context) = b(c, "sound", false)
-    fun setSound(c: Context, v: Boolean) = setB(c, "sound", v)
+    fun sound(c: Context) = b(c, "sound2", true)
+    fun setSound(c: Context, v: Boolean) = setB(c, "sound2", v)
+    fun soundStyle(c: Context) = sp(c).getInt("soundStyle", 0)
+    fun setSoundStyle(c: Context, v: Int) = sp(c).edit().putInt("soundStyle", v).apply()
+    fun soundVolume(c: Context) = sp(c).getInt("soundVolume", 60)
+    fun setSoundVolume(c: Context, v: Int) = sp(c).edit().putInt("soundVolume", v).apply()
     fun popup(c: Context) = b(c, "popup", true)
     fun setPopup(c: Context, v: Boolean) = setB(c, "popup", v)
     /** 0 low, 1 normal, 2 high */
@@ -33,8 +37,13 @@ object Prefs {
     fun setGeminiButton(c: Context, v: Boolean) = setB(c, "geminiButton", v)
 
     /** Pixel theme colours from the wallpaper (true, like Pixel) or from One UI's palette. */
-    fun wallColors(c: Context) = b(c, "wallColors", true)
-    fun setWallColors(c: Context, v: Boolean) = setB(c, "wallColors", v)
+    fun wallColors(c: Context) = colorSource(c) == 0
+    fun setWallColors(c: Context, v: Boolean) = setColorSource(c, if (v) 0 else 2)
+    /** 0 = wallpaper, 1 = own colour, 2 = One UI palette */
+    fun colorSource(c: Context) = sp(c).getInt("colorSource", 0)
+    fun setColorSource(c: Context, v: Int) = sp(c).edit().putInt("colorSource", v).apply()
+    fun customSeed(c: Context) = sp(c).getInt("customSeed", 0xFF4C6EF5.toInt())
+    fun setCustomSeed(c: Context, v: Int) = sp(c).edit().putInt("customSeed", v).apply()
     fun lastLang(c: Context) = sp(c).getString("lastLang", "Engelska")!!
     fun setLastLang(c: Context, v: String) = sp(c).edit().putString("lastLang", v).apply()
 

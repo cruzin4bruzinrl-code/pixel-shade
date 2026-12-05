@@ -40,6 +40,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         dict = Dict.get(this)
         Crash.install(this)
         Pal.refresh(this)
+        Thread { Sounds.preload(this) }.start()
         try {
             android.app.WallpaperManager.getInstance(this).addOnColorsChangedListener({ _, _ -> Pal.refresh(this); applyTheme() },
                 android.os.Handler(mainLooper))
@@ -320,7 +321,21 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun geminiRun(action: Gemini.Action, text: String) {
+        val lang = action.lang
+        // translation works without a key: on-device (ML Kit)
+        if (lang != null && Prefs.geminiKey(this).isEmpty() && Local.supported(lang)) {
+            Local.translate(listOf(text), lang, {}) { out, e -> kv?.geminiResult(out?.firstOrNull(), e) }
+            return
+        }
         Gemini.run(this, action, text) { r, e -> kv?.geminiResult(r, e) }
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        // the blur only sticks once the window really exists: apply again now and right after
+        applyTheme()
+        kv?.post { applyTheme() }
+        kv?.postDelayed({ applyTheme() }, 250)
     }
 
     override fun geminiApply(text: String, replace: Boolean, source: Int) {
@@ -360,10 +375,9 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         } catch (_: Exception) { }
     }
 
-    private fun click(fx: Int = AudioManager.FX_KEYPRESS_STANDARD) {
-        if (!Prefs.sound(this)) return
-        try { getSystemService(AudioManager::class.java).playSoundEffect(fx, -1f) } catch (_: Exception) { }
-    }
+    @Suppress("UNUSED_PARAMETER") private fun click(fx: Int = 0) {}
+
+    override fun sound(kind: Int) = Sounds.play(this, kind)
 
     @Suppress("unused") private val sdk = Build.VERSION.SDK_INT
 }

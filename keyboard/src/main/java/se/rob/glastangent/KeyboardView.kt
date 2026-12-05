@@ -43,6 +43,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fun onModeChanged()
         fun onGemini()
         fun feedback(strong: Boolean = false)
+        fun sound(kind: Int) {}
         // Gemini panel
         fun geminiRun(action: Gemini.Action, text: String)
         fun geminiApply(text: String, replace: Boolean, source: Int)
@@ -190,7 +191,10 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     // ---- entry / exit -------------------------------------------------------------------------
     private var enterAt = 0L
     private var exitAt = 0L
-    fun playEnter() { enterAt = now(); exitAt = 0L; invalidate() }
+    fun playEnter() {
+        enterAt = now(); exitAt = 0L; invalidate()
+        for (ms in longArrayOf(60, 160, 320, 520, 760)) postDelayed({ invalidate() }, ms)
+    }
 
     /** Called whenever the keyboard is shown: clears anything a previous session could have left half-done. */
     fun resetTransient() {
@@ -276,20 +280,19 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
         c.save()
         if (exitP > 0f) c.translate(0f, exitP * dp(28f))
-        val enterP = rowEnter(-1)
-        withAlpha(c, enterP * (1f - exitP)) { drawStrip(c) }
+        withAlpha(c, 1f - exitP) { drawStrip(c) }
 
         if (mode == Mode.GEMINI) gem.draw(c, t, 1f - exitP)
         else {
             if (mode == Mode.EMOJI) drawEmoji(c)
-            val mp = if (oldKeys.isEmpty()) 1f else ease(prog(modeAt, 220))
+            val mp = if (oldKeys.isEmpty() || now() - modeAt > 500) 1f else ease(prog(modeAt, 220))
             if (mp < 1f) {
                 animating = true
                 for (kr in oldKeys) drawKey(c, kr, 0f, (1f - mp) * (1f - exitP), -dp(6f) * mp)
             } else oldKeys = emptyList()
             for (kr in keys) {
                 val rp = rowEnter(kr.row)
-                drawKey(c, kr, pressLevel(kr), mp * rp * (1f - exitP), dp(8f) * (1f - mp) + dp(22f) * (1f - rp))
+                drawKey(c, kr, pressLevel(kr), mp * (1f - exitP), dp(8f) * (1f - mp) + dp(18f) * (1f - rp))
             }
             drawPreview(c)
             drawPopup(c)
@@ -304,10 +307,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     /** Rows rise in one after another when the keyboard opens (row -1 = the strip). */
     private fun rowEnter(row: Int): Float {
         if (enterAt == 0L) return 1f
+        val el = now() - enterAt
+        if (el > 700) { enterAt = 0L; return 1f }
+        animating = true
         val delay = (row + 1) * 28
-        val p = ((now() - enterAt - delay).toFloat() / 300f).coerceIn(0f, 1f)
-        if (p < 1f || row < 4) animating = animating || prog(enterAt, 300 + 6 * 28) < 1f
-        return ease(p)
+        return ease(((el - delay).toFloat() / 300f).coerceIn(0f, 1f))
     }
 
     private inline fun withAlpha(c: Canvas, a: Float, block: () -> Unit) {
@@ -691,11 +695,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 val x = e.getX(i); val y = e.getY(i)
                 if (y < keysTop) {
                     pressedSlot = stripSlots.firstOrNull { it.second.contains(x, y) }?.first
-                    if (pressedSlot != null) { l.feedback(); invalidate() }
+                    if (pressedSlot != null) { l.feedback(); l.sound(Sounds.KEY); invalidate() }
                     return true
                 }
                 if (mode == Mode.EMOJI) {
-                    emojiCells.firstOrNull { it.second.contains(x, y) }?.let { pressedEmoji = it.first; l.feedback(); invalidate(); return true }
+                    emojiCells.firstOrNull { it.second.contains(x, y) }?.let { pressedEmoji = it.first; l.feedback(); l.sound(Sounds.KEY); invalidate(); return true }
                     emojiTabs.firstOrNull { it.second.contains(x, y) }?.let { emojiCat = it.first; l.feedback(); modeAt = now(); relayout(); return true }
                 }
                 val kr = hit(x, y)
@@ -708,6 +712,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 spaceMoved = false; spaceAnchor = x
                 pressDown(kr)
                 l.feedback()
+                l.sound(when (kr.key.t) { T.DEL -> Sounds.DEL; T.SPACE -> Sounds.SPACE; T.ENTER -> Sounds.ENTER; else -> Sounds.KEY })
                 if (kr.key.t == T.CHAR && showPopups && mode != Mode.NUM && mode != Mode.PHONE && kr.key.label.length <= 2) {
                     previewKR = kr; previewDown = now(); previewUp = 0L
                 }
@@ -922,13 +927,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
                 val txt = sources.getOrNull(src)?.second ?: ""
                 card(c, t, box, pp)
                 textBlock(c, t, txt, box, pp * 0.9f, 0f)
-                // scan sweep: a bright gradient band moving down over the text
-                val sp = prog(phaseAt, 1100)
-                val y = box.top + (box.height() + dp(60f)) * sp - dp(30f)
-                v.fill.shader = LinearGradient(0f, y - dp(30f), 0f, y + dp(30f),
-                    intArrayOf(Color.TRANSPARENT, 0x554285F4, 0x889B72CB.toInt(), 0x55D96570, Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-                c.save(); c.clipRect(box); c.drawRect(box.left, y - dp(30f), box.right, y + dp(30f), v.fill); c.restore()
-                v.fill.shader = null
+                val sp = prog(phaseAt, 1300)
                 if (sp >= 1f) go(Phase.CHOOSE)
             }
             Phase.CHOOSE -> chips(c, t, box)
@@ -969,22 +968,12 @@ internal class GeminiPanel(private val v: KeyboardView) {
         v.requestFrame()
     }
 
-    /** Rotating blue–violet–rose glow around the whole panel. */
+    /** Flowing Gemini glow along the panel edge (GPU shader), plus a light wash while reading. */
     private fun glow(c: Canvas, a: RectF, alpha: Float) {
         if (alpha <= 0f) return
-        val ang = (now() % 3600) / 3600f * 360f
-        val cx = a.centerX(); val cy = a.centerY()
-        val sg = SweepGradient(cx, cy, intArrayOf(0xFF4285F4.toInt(), 0xFF9B72CB.toInt(), 0xFFD96570.toInt(), 0xFFF2A93B.toInt(), 0xFF4285F4.toInt()), null)
-        val m = Matrix(); m.setRotate(ang, cx, cy); sg.setLocalMatrix(m)
-        v.stroke.shader = sg
-        val r = RectF(a).apply { inset(dp(2f), dp(2f)) }
-        for ((w, al) in listOf(dp(10f) to 40, dp(6f) to 70, dp(2.5f) to 230)) {
-            v.stroke.strokeWidth = w
-            v.stroke.alpha = (al * alpha).toInt()
-            c.drawRoundRect(r, dp(22f), dp(22f), v.stroke)
-        }
-        v.stroke.alpha = 255
-        v.stroke.shader = null
+        val time = (now() % 600000) / 1000f
+        Fx.glow(c, a, time, alpha, dp(26f), dp(16f))
+        if (phase == Phase.SCAN || phase == Phase.LOADING) Fx.wash(c, a, time, alpha)
     }
 
     private fun card(c: Canvas, t: KbTheme, r: RectF, a: Float) {

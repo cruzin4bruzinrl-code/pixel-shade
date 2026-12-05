@@ -51,9 +51,9 @@ object Themes {
                 0xFF8AB4F8.toInt(), 0xFF202124.toInt(), 0x33FFFFFF, 0xFF5F6368.toInt(), Color.WHITE, 0xFF9AA0A6.toInt(), 0, 0, 8f, true)
             BLACK -> KbTheme(Color.BLACK, 0xFF1C1C1E.toInt(), 0xFF2C2C2E.toInt(), Color.WHITE, Color.WHITE,
                 0xFF8AB4F8.toInt(), Color.BLACK, 0x33FFFFFF, 0xFF3A3A3C.toInt(), Color.WHITE, 0xFF8E8E93.toInt(), 0, 0, 8f, true)
-            FROSTED -> if (n) KbTheme(0xFF1E1E20.toInt().alpha(150), Color.WHITE.alpha(30), Color.WHITE.alpha(16), Color.WHITE, Color.WHITE,
+            FROSTED -> if (n) KbTheme(0xFF242428.toInt().alpha(178), Color.WHITE.alpha(30), Color.WHITE.alpha(16), Color.WHITE, Color.WHITE,
                     a1_200.alpha(225), a1_800, Color.WHITE.alpha(45), 0xFF3A3A3C.toInt().alpha(240), Color.WHITE, Color.WHITE.alpha(140), 80, 1, 14f, true)
-                else KbTheme(Color.WHITE.alpha(135), Color.WHITE.alpha(150), Color.WHITE.alpha(90), 0xFF1C1C1E.toInt(), 0xFF1C1C1E.toInt(),
+                else KbTheme(0xFFF4F4F6.toInt().alpha(170), Color.WHITE.alpha(160), Color.WHITE.alpha(90), 0xFF1C1C1E.toInt(), 0xFF1C1C1E.toInt(),
                     a1_600.alpha(225), Color.WHITE, Color.BLACK.alpha(22), Color.WHITE.alpha(245), 0xFF1C1C1E.toInt(), 0xFF1C1C1E.toInt().alpha(130), 80, 1, 14f, false)
             LIQUID -> if (n) KbTheme(Color.BLACK.alpha(45), Color.WHITE.alpha(24), Color.WHITE.alpha(12), Color.WHITE, Color.WHITE,
                     a1_200.alpha(190), a1_800, Color.WHITE.alpha(45), 0xFF2C2C2E.toInt().alpha(230), Color.WHITE, Color.WHITE.alpha(150), 8, 2, 14f, true)

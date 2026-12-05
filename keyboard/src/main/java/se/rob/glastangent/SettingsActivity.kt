@@ -62,8 +62,27 @@ class SettingsActivity : Activity() {
             group.check(7000 + Prefs.theme(this))
             group.setOnCheckedChangeListener { _, id -> Prefs.setTheme(this, id - 7000); refreshPreview() }
             c.addView(group)
-            c.addView(switch("Pixel-temat följer bakgrundsbilden (som Gboard på Pixel)", Prefs.wallColors(this)) {
-                Prefs.setWallColors(this, it); Pal.refresh(this); refreshPreview()
+            c.addView(label("Färger (Pixel- och glasteman)", 15f, fg).apply { setPadding(0, dp(12f), 0, 0) })
+            val src = RadioGroup(this)
+            listOf("Från bakgrundsbilden (som Pixel)", "Egen färg", "One UI:s färgpalett").forEachIndexed { i, n ->
+                src.addView(RadioButton(this).apply { id = 7300 + i; text = n; setTextColor(fg) })
+            }
+            src.check(7300 + Prefs.colorSource(this))
+            src.setOnCheckedChangeListener { _, id -> Prefs.setColorSource(this, id - 7300); colorsChanged() }
+            c.addView(src)
+            colorStatus = label("", 13f, fg2)
+            c.addView(colorStatus)
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, dp(4f)) }
+            listOf(0xFF4C6EF5, 0xFF2E9E8F, 0xFF3A8F5B, 0xFF7E57C2, 0xFFE0567A, 0xFFD84343, 0xFFE8833A, 0xFFB08D57).forEach { col ->
+                row.addView(View(this).apply {
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col.toInt()) }
+                    setOnClickListener { Prefs.setCustomSeed(this@SettingsActivity, col.toInt()); Prefs.setColorSource(this@SettingsActivity, 1); src.check(7301); colorsChanged() }
+                }, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(8f) })
+            }
+            c.addView(HorizontalScrollView(this).apply { addView(row) })
+            c.addView(button("Hämta färg från en bild…") {
+                try { startActivityForResult(Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*"), 42) }
+                catch (_: Exception) { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 42) }
             })
             c.addView(label("Glasteman använder Androids riktiga fönsteroskärpa. Är oskärpa avstängd (t.ex. i energisparläge) blir bakgrunden täckande i stället.", 13f, fg2).apply { setPadding(0, dp(8f), 0, 0) })
         }
@@ -112,7 +131,24 @@ class SettingsActivity : Activity() {
             c.addView(switch("Ordförslag", Prefs.suggest(this)) { Prefs.setSuggest(this, it) })
             c.addView(switch("Förstora tangent vid tryck", Prefs.popup(this)) { Prefs.setPopup(this, it) })
             c.addView(switch("Vibration vid tangenttryck", Prefs.haptic(this)) { Prefs.setHaptic(this, it) })
-            c.addView(switch("Ljud vid tangenttryck", Prefs.sound(this)) { Prefs.setSound(this, it) })
+            c.addView(switch("Ljud vid tangenttryck", Prefs.sound(this)) { Prefs.setSound(this, it); if (it) Sounds.play(this, Sounds.KEY) })
+            c.addView(label("Ljud", 15f, fg).apply { setPadding(0, dp(8f), 0, 0) })
+            val sg = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+            Sounds.styles.forEachIndexed { i, n -> sg.addView(RadioButton(this).apply { id = 7200 + i; text = n; setTextColor(fg) }) }
+            sg.check(7200 + Prefs.soundStyle(this))
+            sg.setOnCheckedChangeListener { _, id -> Prefs.setSoundStyle(this, id - 7200); Sounds.play(this, Sounds.KEY)
+                postDelayedSafe(140) { Sounds.play(this, Sounds.SPACE) } }
+            c.addView(HorizontalScrollView(this).apply { addView(sg) })
+            c.addView(label("Ljudvolym", 15f, fg).apply { setPadding(0, dp(8f), 0, 0) })
+            c.addView(SeekBar(this).apply {
+                max = 100; progress = Prefs.soundVolume(this@SettingsActivity)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) Prefs.setSoundVolume(this@SettingsActivity, p) }
+                    override fun onStartTrackingTouch(sb: SeekBar) {}
+                    override fun onStopTrackingTouch(sb: SeekBar) { Sounds.play(this@SettingsActivity, Sounds.KEY) }
+                })
+            })
+            c.addView(label("Ljudet följer telefonens läge: tyst eller vibration ger inget ljud.", 13f, fg2))
             c.addView(label("Tangenthöjd", 15f, fg).apply { setPadding(0, dp(12f), 0, 0) })
             val hg = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
             listOf("Låg", "Normal", "Hög").forEachIndexed { i, n ->
@@ -129,6 +165,26 @@ class SettingsActivity : Activity() {
             .apply { setPadding(dp(4f), dp(8f), dp(4f), 0) })
     }
 
+    private lateinit var colorStatus: TextView
+
+    private fun colorsChanged() {
+        Pal.refresh(this)
+        val hex = Pal.shown?.let { String.format("#%06X", it and 0xFFFFFF) } ?: "—"
+        if (::colorStatus.isInitialized) colorStatus.text = "${Pal.status} · $hex"
+        refreshPreview()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        super.onActivityResult(req, res, data)
+        if (req != 42 || res != RESULT_OK) return
+        val uri = data?.data ?: return
+        val bmp = try { contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 8 }) } } catch (_: Exception) { null }
+        val seed = bmp?.let { Pal.seedFromBitmap(it) }
+        if (seed == null) { Toast.makeText(this, "Kunde inte läsa bilden", Toast.LENGTH_SHORT).show(); return }
+        Prefs.setCustomSeed(this, seed); Prefs.setColorSource(this, 1); recreate()
+    }
+
     override fun onResume() {
         super.onResume()
         val imm = getSystemService(InputMethodManager::class.java)
@@ -136,7 +192,7 @@ class SettingsActivity : Activity() {
         val def = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.startsWith(packageName) == true
         status1.text = (if (mine) "✓ " else "1. ") + "Slå på Glastangent"
         status2.text = (if (def) "✓ " else "2. ") + "Använd som tangentbord"
-        refreshPreview()
+        colorsChanged()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -186,6 +242,7 @@ class SettingsActivity : Activity() {
             override fun onPickIme() {}
             override fun onModeChanged() {}
             override fun feedback(strong: Boolean) {}
+            override fun sound(kind: Int) = Sounds.play(this@SettingsActivity, kind)
             override fun onGemini() { preview.openGemini(listOf("Exempel" to "hej! vill du ses imorgon kanske vid sex, jag kan ta med fika")) }
             override fun geminiRun(action: Gemini.Action, text: String) { Gemini.run(this@SettingsActivity, action, text) { r, e -> preview.geminiResult(r, e) } }
             override fun geminiApply(text: String, replace: Boolean, source: Int) {}
@@ -220,6 +277,8 @@ class SettingsActivity : Activity() {
             blurImg.layoutParams = (blurImg.layoutParams as FrameLayout.LayoutParams).apply { height = frameH; topMargin = -(frameH - boxH) }
         }
     }
+
+    private fun postDelayedSafe(ms: Long, f: () -> Unit) = list.postDelayed({ f() }, ms)
 
     // ---- small UI helpers ----------------------------------------------------------------------
     private fun label(s: String, sp: Float, col: Int) = TextView(this).apply { text = s; textSize = sp; setTextColor(col) }
