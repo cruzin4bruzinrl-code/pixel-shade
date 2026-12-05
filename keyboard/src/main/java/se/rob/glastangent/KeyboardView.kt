@@ -448,7 +448,10 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (drawBg) c.drawColor(t.bg)
         if (t.glass > 0) {
             updateAurora()
-            GlassFx.drawAurora(c, width.toFloat(), height.toFloat(), auroraTime(), auroraCols, if (t.glass == 1) 0.92f else 0.95f)
+            if (!GlassFx.drawAurora(c, width.toFloat(), height.toFloat(), auroraTime(), auroraCols, if (t.glass == 1) 0.92f else 0.95f)) {
+                fill.color = auroraCols[3]; c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
+                GlassFx.error?.let { Crash.log(context, "shader", it) }
+            }
             if (t.glass == 1) {   // frost: milky veil + grain over the colours
                 fill.color = if (t.dark) Color.BLACK.alpha(70) else Color.WHITE.alpha(115)
                 c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
@@ -556,11 +559,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (s != 1f) c.scale(s, s, r.centerX(), r.centerY())
         val rad = min(dp(t.radiusDp), r.height() / 2)
         if (kr.depth > 0f) c.translate(0f, 0f)
-        if (t.glass == 2 && k.t != T.ENTER) {
+        if (t.glass == 2 && k.t != T.ENTER && GlassFx.error == null) {
             fill.color = Color.BLACK.alpha(if (t.dark) 50 else 26).mul(alpha)
             c.drawRoundRect(r.left, r.top + dp(2f), r.right, r.bottom + dp(2f), rad, rad, fill)
-            GlassFx.drawLiquidKey(c, r, rad, press, t.dark, width.toFloat(), height.toFloat(), auroraTime(), auroraCols,
-                alpha * (1f - kr.depth * 0.6f))
+            if (!GlassFx.drawLiquidKey(c, r, rad, press, t.dark, width.toFloat(), height.toFloat(), auroraTime(), auroraCols,
+                alpha * (1f - kr.depth * 0.6f))) { fill.color = keyFill(k).mul(alpha); c.drawRoundRect(r, rad, rad, fill) }
             if (k.t == T.SHIFT && shiftLevel() > 0f) { fill.color = t.accent.alpha((90 * shiftLevel()).toInt()); c.drawRoundRect(r, rad, rad, fill) }
             drawLabel(c, k, r, alpha * (1f - kr.depth * 0.8f))
             c.restore()

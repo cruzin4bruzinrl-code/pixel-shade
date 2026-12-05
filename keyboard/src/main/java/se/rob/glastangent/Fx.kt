@@ -66,13 +66,13 @@ object Fx {
         }
     """
 
-    private val glow by lazy { RuntimeShader(GLOW) }
-    private val wash by lazy { RuntimeShader(WASH) }
+    private val glow by lazy { try { RuntimeShader(GLOW) } catch (e: Throwable) { GlassFx.error = e; null } }
+    private val wash by lazy { try { RuntimeShader(WASH) } catch (e: Throwable) { GlassFx.error = e; null } }
     private val paint = Paint()
 
     fun glow(c: Canvas, r: RectF, timeS: Float, strength: Float, radiusPx: Float, widthPx: Float) {
         if (strength <= 0.005f) return
-        val s = glow
+        val s = glow ?: return
         s.setFloatUniform("size", r.width(), r.height())
         s.setFloatUniform("time", timeS)
         s.setFloatUniform("strength", strength)
@@ -86,7 +86,7 @@ object Fx {
 
     fun wash(c: Canvas, r: RectF, timeS: Float, strength: Float) {
         if (strength <= 0.005f) return
-        val s = wash
+        val s = wash ?: return
         s.setFloatUniform("size", r.width(), r.height())
         s.setFloatUniform("time", timeS)
         s.setFloatUniform("strength", strength)
@@ -170,8 +170,10 @@ object GlassFx {
         }
     """
 
-    private val aurora by lazy { RuntimeShader(AURORA) }
-    private val liquid by lazy { RuntimeShader(LIQUID) }
+    @Volatile var error: Throwable? = null
+    private fun make(src: String): RuntimeShader? = try { RuntimeShader(src) } catch (e: Throwable) { error = e; null }
+    private val aurora by lazy { make(AURORA) }
+    private val liquid by lazy { make(LIQUID) }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private fun setBg(s: RuntimeShader, w: Float, h: Float, time: Float, cols: IntArray) {
@@ -181,15 +183,16 @@ object GlassFx {
         c("c1", cols[0]); c("c2", cols[1]); c("c3", cols[2]); c("base", cols[3])
     }
 
-    fun drawAurora(c: Canvas, w: Float, h: Float, time: Float, cols: IntArray, alpha: Float) {
-        val s = aurora
+    fun drawAurora(c: Canvas, w: Float, h: Float, time: Float, cols: IntArray, alpha: Float): Boolean {
+        val s = aurora ?: return false
         setBg(s, w, h, time, cols); s.setFloatUniform("alpha", alpha)
         paint.shader = s
         c.drawRect(0f, 0f, w, h, paint)
+        return true
     }
 
-    fun drawLiquidKey(c: Canvas, r: RectF, rad: Float, press: Float, dark: Boolean, w: Float, h: Float, time: Float, cols: IntArray, alpha: Float) {
-        val s = liquid
+    fun drawLiquidKey(c: Canvas, r: RectF, rad: Float, press: Float, dark: Boolean, w: Float, h: Float, time: Float, cols: IntArray, alpha: Float): Boolean {
+        val s = liquid ?: return false
         setBg(s, w, h, time, cols)
         s.setFloatUniform("rect", r.left, r.top, r.right, r.bottom)
         s.setFloatUniform("rad", rad)
@@ -198,5 +201,6 @@ object GlassFx {
         s.setFloatUniform("alpha", alpha)
         paint.shader = s
         c.drawRect(r.left - 1f, r.top - 1f, r.right + 1f, r.bottom + 1f, paint)
+        return true
     }
 }
