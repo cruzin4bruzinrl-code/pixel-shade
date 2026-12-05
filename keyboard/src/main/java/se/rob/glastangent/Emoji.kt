@@ -48,4 +48,9 @@ object Ic {
     const val EXPAND = "\uF1CE"
     const val HAND = "\uE769"
     const val GRIP = "\uE945"
+    const val PIN = "\uF10D"
+    const val DELETE = "\uE92E"
+    const val ADD = "\uE145"
+    const val REMOVE = "\uE15B"
+    const val KEYBOARD = "\uE312"
 }

@@ -121,6 +121,12 @@ class SettingsActivity : Activity() {
             c.addView(label("Integritet: Glastangent använder internet bara när du själv trycker på en Gemini-åtgärd. Då skickas bara den valda texten till Googles Gemini-tjänst. Allt annat du skriver stannar i telefonen. I lösenordsfält visas ingen Gemini-knapp.", 13f, fg2).apply { setPadding(0, dp(8f), 0, 0) })
         }
 
+        card("Urklipp och verktyg") { c ->
+            c.addView(label("Allt du kopierar sparas som glaskort under urklippsikonen. Tryck för att klistra in, svep åt sidan för att ta bort, håll inne för att fästa. Lösenord och annat som markerats som känsligt sparas aldrig.\n\nHåll inne en ikon i verktygsraden för att ordna, lägga till eller ta bort verktyg.\n\nHåll inne eller dra på mellanslaget: tangentbordet blir en styrplatta och markören glider åt alla håll.", 14f, fg2))
+            c.addView(switch("Spara urklippshistorik", Prefs.clipHistory(this)) { Prefs.setClipHistory(this, it) })
+            c.addView(button("Rensa urklippshistorik") { Clips.clearAll(this); Toast.makeText(this, "Rensad", Toast.LENGTH_SHORT).show() })
+        }
+
         card("Rullande rader") { c ->
             c.addView(label("Bokstäverna sitter på en trumma i 3D. Bara två rader vänds mot dig, så tangentbordet blir en rad lägre och allt hamnar närmare tummen. Svep upp eller ner på bokstäverna för att vrida trumman.", 14f, fg2))
             c.addView(switch("Rullande rader på", Prefs.rollRows(this)) { Prefs.setRollRows(this, it); preview.requestLayout(); refreshPreview() })

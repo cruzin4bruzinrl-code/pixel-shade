@@ -46,6 +46,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fun sound(kind: Int) {}
         /** Next-letter probabilities for the word being typed (for precise key detection). */
         fun prior(): Map<Char, Float>? = null
+        fun clipPaste(text: String) {}
+        fun onCursorV(steps: Int) {}
         // Gemini panel
         fun geminiRun(action: Gemini.Action, text: String)
         fun geminiApply(text: String, replace: Boolean, source: Int)
@@ -54,7 +56,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fun geminiTranslateScreen(lang: String)
     }
 
-    enum class Mode { LETTERS, SYM, SYM2, NUM, PHONE, EMOJI, GEMINI }
+    enum class Mode { LETTERS, SYM, SYM2, NUM, PHONE, EMOJI, GEMINI, CLIP, TOOLS }
 
     // ---- state set by the IME --------------------------------------------------------------
     private var themeFrom: KbTheme? = null
@@ -262,7 +264,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     fun relayout(animate: Boolean = false) {
         if (animate) { oldKeys = keys; modeAt = now() }
         layout = when (mode) {
-            Mode.LETTERS, Mode.EMOJI, Mode.GEMINI -> Layouts.letters(Prefs.numberRow(context) && !rollOn(), email, url, enterIcon)
+            Mode.LETTERS, Mode.EMOJI, Mode.GEMINI, Mode.CLIP, Mode.TOOLS -> Layouts.letters(Prefs.numberRow(context) && !rollOn(), email, url, enterIcon)
             Mode.SYM -> Layouts.symbols(enterIcon)
             Mode.SYM2 -> Layouts.symbols2(enterIcon)
             Mode.NUM -> Layouts.numpad(false, enterIcon)
@@ -273,7 +275,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         gap = 0f
         when (mode) {
             Mode.EMOJI -> layoutEmoji(out)
-            Mode.GEMINI -> {}
+            Mode.GEMINI, Mode.CLIP, Mode.TOOLS -> {}
             else -> {
                 val rows = layout.rows
                 val a = if (splittable()) arcNow() else 0f
@@ -438,7 +440,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     private fun drawAll(c: Canvas) {
         // never show an empty keyboard: rebuild if the keys went missing
-        if (keys.isEmpty() && width > 0 && mode != Mode.GEMINI) relayout()
+        if (keys.isEmpty() && width > 0 && !panelMode()) relayout()
         if (exitAt != 0L && now() - exitAt > 600) exitAt = 0L
         animating = false
         t = current()
@@ -473,6 +475,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         withAlpha(c, 1f - exitP) { drawStrip(c) }
 
         if (mode == Mode.GEMINI) gem.draw(c, t, 1f - exitP)
+        else if (mode == Mode.CLIP) clip.draw(c, t)
+        else if (mode == Mode.TOOLS) tools.draw(c, t)
         else {
             if (mode == Mode.EMOJI) drawEmoji(c)
             val mp = if (oldKeys.isEmpty() || now() - modeAt > 500) 1f else ease(prog(modeAt, 220))
@@ -480,10 +484,16 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 animating = true
                 for (kr in oldKeys) drawKey(c, kr, 0f, (1f - mp) * (1f - exitP), -dp(6f) * mp)
             } else oldKeys = emptyList()
+            val tl = trackLevel()
+            if (tl > 0f) animating = true
+            if (!trackOn && trackOffAt != 0L && tl <= 0f) trackOffAt = 0L
+            labelFade = 1f - 0.92f * tl
             for (kr in keys) {
                 val rp = rowEnter(kr.row)
-                drawKey(c, kr, pressLevel(kr), mp * (1f - exitP), dp(8f) * (1f - mp) + dp(18f) * (1f - rp))
+                drawKey(c, kr, pressLevel(kr), mp * (1f - exitP) * (1f - 0.45f * tl), dp(8f) * (1f - mp) + dp(18f) * (1f - rp))
             }
+            labelFade = 1f
+            drawPuck(c, tl)
             drawPreview(c)
             drawPopup(c)
             drawSidePanel(c)
@@ -565,7 +575,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             if (!GlassFx.drawLiquidKey(c, r, rad, press, t.dark, width.toFloat(), height.toFloat(), auroraTime(), auroraCols,
                 alpha * (1f - kr.depth * 0.6f))) { fill.color = keyFill(k).mul(alpha); c.drawRoundRect(r, rad, rad, fill) }
             if (k.t == T.SHIFT && shiftLevel() > 0f) { fill.color = t.accent.alpha((90 * shiftLevel()).toInt()); c.drawRoundRect(r, rad, rad, fill) }
-            drawLabel(c, k, r, alpha * (1f - kr.depth * 0.8f))
+            drawLabel(c, k, r, alpha * (1f - kr.depth * 0.8f) * labelFade)
             c.restore()
             return
         }
@@ -591,7 +601,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             }
             2 -> liquidRim(c, r, rad, k.t == T.ENTER, alpha)
         }
-        drawLabel(c, k, r, alpha)
+        drawLabel(c, k, r, alpha * labelFade)
         c.restore()
     }
 
@@ -704,6 +714,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private fun drawStrip(c: Canvas) {
         stripSlots.clear()
         if (mode == Mode.GEMINI) { gem.drawHeader(c, t); return }
+        if (mode == Mode.CLIP) { clip.drawHeader(c, t); return }
+        if (mode == Mode.TOOLS) { tools.drawHeader(c, t); return }
         if (soundPanel) { drawSoundPanel(c); return }
         val sp = ease(prog(stripAt, 180))
         val showSug = mode != Mode.EMOJI && suggestions.isNotEmpty()
@@ -739,19 +751,30 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (a <= 0.01f) return
         val h = stripH; val w = kbR; val L = kbL; val sz = dp(44f)
         val slots = ArrayList<Pair<String, RectF>>()
-        val left: List<String> = if (mode == Mode.EMOJI) emptyList() else listOfNotNull(if (showGemini) "gem" else null, Ic.MOOD, if (hasClip) Ic.PASTE else null)
-        left.forEachIndexed { i, ic -> slots += "i:$ic" to RectF(L + side + dp(4f) + i * sz, 0f, L + side + dp(4f) + (i + 1) * sz, h) }
-        val right = if (oneOn()) listOf(Ic.HIDE, "vol") else listOf(Ic.HIDE, Ic.SETTINGS, Ic.PALETTE, "vol", "hand")
-        right.forEachIndexed { i, ic ->
-            slots += "i:$ic" to RectF(w - side - dp(4f) - (i + 1) * sz, 0f, w - side - dp(4f) - i * sz, h)
-        }
+        val hide = RectF(w - side - dp(4f) - sz, 0f, w - side - dp(4f), h)
+        val fit = ((hide.left - (L + side + dp(4f))) / sz).toInt()
+        val list = Prefs.tools(context).filter { it != "gem" || showGemini }.take(fit.coerceAtLeast(0))
+        list.forEachIndexed { i, id -> slots += "t:$id" to RectF(L + side + dp(4f) + i * sz, 0f, L + side + dp(4f) + (i + 1) * sz, h) }
+        slots += "t:hide" to hide
         if (live) stripSlots += slots
         for ((id, r) in slots) {
             if (live && pressedSlot == id) { fill.color = t.pressed; c.drawCircle(r.centerX(), r.centerY(), dp(19f), fill) }
-            if (id == "i:gem") sparkle(c, r.centerX(), r.centerY(), dp(22f), 0f, a)
-            else if (id == "i:hand") icon(c, Ic.HAND, r.centerX(), r.centerY(), 22f, t.modText.alpha(220).mul(a), false)
-            else if (id == "i:vol") icon(c, if (Prefs.sound(context)) Ic.VOLUME else Ic.VOLUME_OFF, r.centerX(), r.centerY(), 22f, t.modText.alpha(220).mul(a), false)
-            else icon(c, id.substring(2), r.centerX(), r.centerY(), 22f, t.modText.alpha(220).mul(a), false)
+            toolIcon(c, id.substring(2), r.centerX(), r.centerY(), a)
+        }
+    }
+
+    internal fun toolIcon(c: Canvas, id: String, cx: Float, cy: Float, a: Float) {
+        val col = t.modText.alpha(220).mul(a)
+        when (id) {
+            "gem" -> sparkle(c, cx, cy, dp(22f), 0f, a)
+            "mood" -> icon(c, Ic.MOOD, cx, cy, 22f, col, false)
+            "clip" -> icon(c, Ic.PASTE, cx, cy, 22f, col, false)
+            "vol" -> icon(c, if (Prefs.sound(context)) Ic.VOLUME else Ic.VOLUME_OFF, cx, cy, 22f, col, false)
+            "pal" -> icon(c, Ic.PALETTE, cx, cy, 22f, col, false)
+            "set" -> icon(c, Ic.SETTINGS, cx, cy, 22f, col, false)
+            "hand" -> icon(c, Ic.HAND, cx, cy, 22f, col, false)
+            "kbd" -> icon(c, Ic.KEYBOARD, cx, cy, 22f, col, false)
+            "hide" -> icon(c, Ic.HIDE, cx, cy, 22f, col, false)
         }
     }
 
@@ -822,7 +845,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     /** Touch in the side panel: returns true if it was handled. */
     private fun sideTouch(e: MotionEvent): Boolean {
-        if (!oneOn() || mode == Mode.GEMINI) return false
+        if (!oneOn() || panelMode()) return false
         val right = sideP >= 0.5f
         val x = e.x; val y = e.y
         when (e.actionMasked) {
@@ -959,6 +982,14 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         c.restore()
     }
 
+    // ---- panels --------------------------------------------------------------------------------
+    internal val clip = ClipPanel(this)
+    internal val tools = ToolsPanel(this)
+    private fun panelMode() = mode == Mode.GEMINI || mode == Mode.CLIP || mode == Mode.TOOLS
+    fun openClip() { clip.open(); mode = Mode.CLIP }
+    fun openTools() { tools.open(); mode = Mode.TOOLS }
+    fun closePanel() { mode = Mode.LETTERS; l.onModeChanged() }
+
     // ---- Gemini panel ------------------------------------------------------------------------
     internal val gem = GeminiPanel(this)
 
@@ -982,12 +1013,95 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private var splitStartGap = 0f
     private var splitStartDist = 0f
     private var lastTickGap = 0f
+    // ---- trackpad: hold or drag the space bar; a glass puck follows your thumb softly, the letters fade,
+    // and the cursor glides in any direction. Let go and the puck springs back into the space bar.
+    private var trackOn = false
+    private var trackAt = 0L
+    private var trackOffAt = 0L
+    private var puckX = 0f; private var puckY = 0f; private var puckVX = 0f; private var puckVY = 0f
+    private var fingerX = 0f; private var fingerY = 0f
+    private var lastFX = 0f; private var lastFY = 0f; private var lastFT = 0L
+    private var accX = 0f; private var accY = 0f
+    private var lastPuckT = 0L
+    private var labelFade = 1f
+
+    private fun spaceCenter(): PointF = keys.firstOrNull { it.key.t == T.SPACE }?.let { PointF(it.r.centerX(), it.r.centerY()) }
+        ?: PointF(width / 2f, keysTop + keysH - rowH / 2)
+
+    private fun startTrack(p: Ptr) {
+        if (trackOn) return
+        trackOn = true; spaceMoved = true; trackAt = now()
+        val sc = spaceCenter()
+        if (trackOffAt == 0L || now() - trackOffAt > 400) { puckX = sc.x; puckY = sc.y; puckVX = 0f; puckVY = 0f }
+        fingerX = p.x; fingerY = p.y; lastFX = p.x; lastFY = p.y; lastFT = now(); accX = 0f; accY = 0f
+        lastPuckT = now()
+        p.kr?.let { pressUp(it) }
+        l.feedback(true)
+        invalidate()
+    }
+
+    private fun moveTrack(x: Float, y: Float) {
+        val t1 = now(); val dt = max(1L, t1 - lastFT).toFloat()
+        val dx = x - lastFX; val dy = y - lastFY
+        val speed = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat() / dt   // px per ms
+        val gain = 1f + ((speed / d - 0.15f) / 0.5f).coerceIn(0f, 1.6f)              // faster flicks travel further
+        accX += dx * gain; accY += dy
+        val stepX = dp(8.5f); val stepY = rowH * 0.8f
+        var n = 0
+        while (abs(accX) >= stepX) { val s1 = if (accX > 0) 1 else -1; n += s1; accX -= s1 * stepX }
+        if (n != 0) l.onCursor(n)
+        var m = 0
+        while (abs(accY) >= stepY) { val s1 = if (accY > 0) 1 else -1; m += s1; accY -= s1 * stepY }
+        if (m != 0) l.onCursorV(m)
+        fingerX = x; fingerY = y; lastFX = x; lastFY = y; lastFT = t1
+        invalidate()
+    }
+
+    private fun endTrack() { trackOn = false; trackOffAt = now(); l.feedback(); invalidate() }
+
+    /** 0..1 how far the keyboard has turned into a trackpad. */
+    private fun trackLevel(): Float = when {
+        trackOn -> ease(prog(trackAt, 180))
+        trackOffAt != 0L -> 1f - ease(prog(trackOffAt, 280))
+        else -> 0f
+    }
+
+    private fun drawPuck(c: Canvas, tl: Float) {
+        // soft spring toward the finger (or home to the space bar after release)
+        val t1 = now(); val dt = ((t1 - lastPuckT) / 1000f).coerceIn(0f, 0.033f); lastPuckT = t1
+        val target = if (trackOn) PointF(fingerX, fingerY) else spaceCenter()
+        val k = 210f; val damp = 21f
+        puckVX += (k * (target.x - puckX) - damp * puckVX) * dt
+        puckVY += (k * (target.y - puckY) - damp * puckVY) * dt
+        puckX += puckVX * dt; puckY += puckVY * dt
+        if (tl <= 0.01f) return
+        animating = true
+        val sp = kotlin.math.hypot(puckVX.toDouble(), puckVY.toDouble()).toFloat()
+        val stretch = (sp / dp(2400f)).coerceIn(0f, 0.38f)
+        val ang = Math.toDegrees(kotlin.math.atan2(puckVY.toDouble(), puckVX.toDouble())).toFloat()
+        val rad = dp(25f) * (0.6f + 0.4f * tl)
+        c.save()
+        c.translate(puckX, puckY); c.rotate(ang); c.scale(1f + stretch, 1f - stretch * 0.55f)
+        val rr = RectF(-rad, -rad, rad, rad)
+        fill.color = Color.BLACK.alpha((60 * tl).toInt())
+        c.drawOval(RectF(rr).apply { offset(0f, dp(3f)) }, fill)
+        fill.color = (if (t.glass > 0) t.accent.alpha(110) else t.accent.alpha(205)).mul(tl)
+        c.drawOval(rr, fill)
+        liquidRim(c, rr, rad, true, tl)
+        fill.color = Color.WHITE.alpha((230 * tl).toInt())
+        c.drawCircle(0f, 0f, dp(4f), fill)
+        c.restore()
+    }
+
+    private val toolsLong = Runnable {
+        if (mode == Mode.LETTERS || mode == Mode.SYM || mode == Mode.SYM2 || mode == Mode.EMOJI) { pressedSlot = null; openTools() }
+    }
     private val longPress = Runnable {
         val p = ptrs[primary] ?: return@Runnable
         val kr = p.kr ?: return@Runnable
         when (kr.key.t) {
             T.CHAR -> openPopup(kr)
-            T.SPACE -> if (!spaceMoved) { l.feedback(true); cancelAll(); l.onPickIme() }
+            T.SPACE -> if (!spaceMoved) startTrack(p)
             else -> {}
         }
     }
@@ -1020,7 +1134,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (mode != Mode.GEMINI && handleDrop(e)) return true
+        if (!panelMode() && handleDrop(e)) return true
         if (dropP > 0.001f) {
             val ev = MotionEvent.obtain(e); ev.transform(dropInv)
             val res = touchInner(ev); ev.recycle(); return res
@@ -1068,6 +1182,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     @SuppressLint("ClickableViewAccessibility")
     private fun touchInner(e: MotionEvent): Boolean {
         if (mode == Mode.GEMINI) { gem.touch(e); return true }
+        if (mode == Mode.CLIP) { clip.touch(e); return true }
+        if (mode == Mode.TOOLS) { tools.touch(e); return true }
         if ((resizing || pressedSide != null || e.actionMasked == MotionEvent.ACTION_DOWN) && sideTouch(e)) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1081,6 +1197,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 if (y < keysTop) {
                     pressedSlot = stripSlots.firstOrNull { it.second.contains(x, y) }?.first
                     if (pressedSlot != null) { l.feedback(); l.sound(Sounds.KEY); invalidate() }
+                    if (pressedSlot?.startsWith("t:") == true || (pressedSlot == null && suggestions.isEmpty() && !soundPanel)) postDelayed(toolsLong, 520)
                     return true
                 }
                 if (mode == Mode.EMOJI) {
@@ -1134,12 +1251,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                     rollPos = (rollStart - (p.y - rollY0) / (keysH / 3f)).coerceIn(-0.15f, 1.15f)
                     relayout()
                 } else if (kr.key.t == T.SPACE) {
-                    val step = dp(14f)
-                    if (!spaceMoved && abs(p.x - p.x0) > dp(16f)) { spaceMoved = true; removeCallbacks(longPress); spaceAnchor = p.x }
-                    if (spaceMoved) {
-                        val n = ((p.x - spaceAnchor) / step).toInt()
-                        if (n != 0) { l.onCursor(n); spaceAnchor += n * step }
-                    }
+                    if (!trackOn && kotlin.math.hypot((p.x - p.x0).toDouble(), (p.y - p.y0).toDouble()) > dp(12f)) { removeCallbacks(longPress); startTrack(p) }
+                    if (trackOn) moveTrack(p.x, p.y)
                 } else if (kr.key.t == T.CHAR && !kr.r.contains(p.x, p.y) &&
                     kotlin.math.hypot((p.x - p.x0).toDouble(), (p.y - p.y0).toDouble()) > kr.r.width() * 0.6) {
                     val nk = hit(p.x, p.y)
@@ -1159,8 +1272,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                     return true
                 }
                 pressedEmoji?.let { em -> pressedEmoji = null; l.onEmoji(em); invalidate(); return true }
+                removeCallbacks(toolsLong)
+                if (mode == Mode.TOOLS) return true
                 pressedSlot?.let { s -> pressedSlot = null; invalidate(); stripTap(s); return true }
                 val p = ptrs.remove(id) ?: return true
+                if (trackOn && id == primary) { endTrack(); primary = -1; p.kr?.let { pressUp(it) }; return true }
                 if (rolling && id == primary) { rolling = false; primary = -1; rollTo(if (rollPos > 0.5f) 1f else 0f); return true }
                 val kr = p.kr ?: return true
                 pressUp(kr)
@@ -1313,6 +1429,20 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     private fun stripTap(s: String) {
         if (s.startsWith("s:")) { l.onSuggestion(s.substring(2)); return }
+        if (s.startsWith("t:")) {
+            when (s.substring(2)) {
+                "gem" -> l.onGemini()
+                "mood" -> openEmoji()
+                "clip" -> openClip()
+                "vol" -> { soundPanel = true; panelAt = now(); invalidate() }
+                "pal" -> l.onCycleTheme()
+                "set" -> l.onSettings()
+                "hand" -> if (oneOn()) animOne(0f, sideP) else animOne(1f, Prefs.oneSide(context))
+                "kbd" -> l.onPickIme()
+                "hide" -> playExit { l.onHide() }
+            }
+            return
+        }
         when (s.substring(2)) {
             "gem" -> l.onGemini()
             Ic.MOOD -> openEmoji()

@@ -37,6 +37,11 @@ object Prefs {
     fun offL(c: Context) = sp(c).getFloat("offL", 0f)
     fun offR(c: Context) = sp(c).getFloat("offR", 0f)
     fun setHandOffsets(c: Context, l: Float, r: Float) = sp(c).edit().putFloat("offL", l).putFloat("offR", r).apply()
+    fun tools(c: Context): List<String> = sp(c).getString("tools", null)?.split(',')?.filter { it in Tools.all }
+        ?: listOf("gem", "mood", "clip", "vol", "pal", "set")
+    fun setTools(c: Context, v: List<String>) = sp(c).edit().putString("tools", v.joinToString(",")).apply()
+    fun clipHistory(c: Context) = b(c, "clipHistory", true)
+    fun setClipHistory(c: Context, v: Boolean) = setB(c, "clipHistory", v)
     fun rollRows(c: Context) = b(c, "rollRows", false)
     fun setRollRows(c: Context, v: Boolean) = setB(c, "rollRows", v)
     fun smartRoll(c: Context) = b(c, "smartRoll", true)

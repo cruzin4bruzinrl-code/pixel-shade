@@ -41,6 +41,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         Crash.install(this)
         Pal.refresh(this)
         Thread { Sounds.preload(this) }.start()
+        try { getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(clipListener) } catch (_: Exception) { }
         try {
             android.app.WallpaperManager.getInstance(this).addOnColorsChangedListener({ _, _ -> Pal.refresh(this); applyTheme() },
                 android.os.Handler(mainLooper))
@@ -49,6 +50,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onDestroy() {
+        try { getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(clipListener) } catch (_: Exception) { }
         try { wm.removeCrossWindowBlurEnabledListener(blurListener) } catch (_: Exception) { }
         dict.save()
         super.onDestroy()
@@ -129,6 +131,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         autoCap = cls == InputType.TYPE_CLASS_TEXT && ei.inputType and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES != 0
         v.enterIcon = enterIconFor(ei)
         v.hasClip = clipText() != null
+        captureClip()
         autoSpace = false
         applyTheme()
         v.showGemini = Prefs.geminiButton(this) && !password && !numPassword
@@ -144,7 +147,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         undoFix = null
         dict.save()
         kv?.suggestions = emptyList()
-        if (kv?.mode == KeyboardView.Mode.GEMINI) kv?.mode = KeyboardView.Mode.LETTERS
+        if (kv?.mode in listOf(KeyboardView.Mode.GEMINI, KeyboardView.Mode.CLIP, KeyboardView.Mode.TOOLS)) kv?.mode = KeyboardView.Mode.LETTERS
     }
 
     override fun onUpdateSelection(os: Int, oe: Int, ns: Int, ne: Int, cs: Int, ce: Int) {
@@ -289,6 +292,30 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         }
         autoSpace = false
         click(AudioManager.FX_KEYPRESS_SPACEBAR)
+    }
+
+    override fun clipPaste(text: String) { currentInputConnection?.commitText(text, 1) }
+
+    override fun onCursorV(steps: Int) {
+        val code = if (steps < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
+        repeat(kotlin.math.abs(steps)) { sendDownUpKeyEvents(code) }
+        feedback()
+    }
+
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
+
+    /** Saves what was just copied into the history (skips items marked sensitive, like passwords). */
+    private fun captureClip() {
+        if (!Prefs.clipHistory(this)) return
+        try {
+            val cm = getSystemService(ClipboardManager::class.java)
+            val clip = cm.primaryClip ?: return
+            val ex = clip.description?.extras
+            if (ex != null && (ex.getBoolean("android.content.extra.IS_SENSITIVE") || ex.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE))) return
+            val txt = clip.getItemAt(0)?.coerceToText(this)?.toString() ?: return
+            Clips.add(this, txt)
+            kv?.hasClip = true
+        } catch (_: Exception) { }
     }
 
     override fun onCursor(steps: Int) {
