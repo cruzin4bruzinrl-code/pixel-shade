@@ -617,8 +617,6 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val rad = min(dp(t.radiusDp), r.height() / 2)
         if (kr.depth > 0f) c.translate(0f, 0f)
         if (t.glass == 2 && k.t != T.ENTER && GlassFx.error == null) {
-            fill.color = Color.BLACK.alpha(if (t.dark) 50 else 26).mul(alpha)
-            c.drawRoundRect(r.left, r.top + dp(2f), r.right, r.bottom + dp(2f), rad, rad, fill)
             if (!GlassFx.drawLiquidKey(c, r, rad, press, t.dark, width.toFloat(), height.toFloat(), auroraTime(), auroraCols,
                 alpha * (1f - kr.depth * 0.6f))) { fill.color = keyFill(k).mul(alpha); c.drawRoundRect(r, rad, rad, fill) }
             if (k.t == T.SHIFT && shiftLevel() > 0f) { fill.color = t.accent.alpha((90 * shiftLevel()).toInt()); c.drawRoundRect(r, rad, rad, fill) }

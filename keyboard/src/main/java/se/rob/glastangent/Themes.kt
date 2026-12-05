@@ -59,8 +59,8 @@ object Themes {
                     a1_200.alpha(190), a1_800, Color.WHITE.alpha(45), 0xFF2C2C2E.toInt().alpha(230), Color.WHITE, Color.WHITE.alpha(150), 8, 2, 14f, true)
                 else KbTheme(Color.WHITE.alpha(28), Color.WHITE.alpha(55), Color.WHITE.alpha(28), 0xFF111111.toInt(), 0xFF111111.toInt(),
                     a1_600.alpha(200), Color.WHITE, Color.WHITE.alpha(80), Color.WHITE.alpha(235), 0xFF111111.toInt(), 0xFF111111.toInt().alpha(150), 8, 2, 14f, false)
-            else -> if (n) KbTheme(n1_900, n1_800, a2_700, n1_50, a2_100, a1_200, a1_800, 0x33FFFFFF, n1_700, n1_50, n2_200, 0, 0, 8f, true)
-                else KbTheme(n1_100, n1_10, a2_100, n1_900, n1_900, a1_600, Color.WHITE, 0x1F000000, n1_10, n1_900, n2_600, 0, 0, 8f, false)
+            else -> if (n) KbTheme(n1_900, n1_800, a2_700, n1_50, a2_100, a1_200, a1_800, 0x33FFFFFF, n1_700, n1_50, n2_200, 0, 0, 10f, true)
+                else KbTheme(n1_100, n1_10, a2_100, n1_900, n1_900, a1_600, Color.WHITE, 0x1F000000, n1_10, n1_900, n2_600, 0, 0, 10f, false)
         }
         if (t.glass > 0) {
             // the keyboard paints its own aurora backdrop; the window tint only fills the nav-bar strip
@@ -70,7 +70,7 @@ object Themes {
             return KbTheme(base.alpha(if (idx == FROSTED) 110 else 40), keyCol, modCol, t.text, t.modText, t.accent, t.accentText, t.pressed,
                 t.popup, t.popupText, t.hint, t.blurDp, t.glass, t.radiusDp, t.dark)
         }
-        if (blurOk) return t
+        if (t.glass == 0 || blurOk) return t
         // Blur off (battery saver etc.): thicken the tint so the keys stay readable.
         val solid = if (t.dark) 0xFF1F1F22.toInt() else 0xFFECEEF2.toInt()
         return KbTheme(solid.alpha(240), t.key, t.mod, t.text, t.modText, t.accent, t.accentText, t.pressed, t.popup, t.popupText,

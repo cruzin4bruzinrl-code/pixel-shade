@@ -158,18 +158,18 @@ object GlassFx {
             col.g = behind(src).g;
             col.b = behind(src - dd).b;
             // glass body tint
-            col = mix(col, dark > 0.5 ? half3(0.12) : half3(1.0), 0.10 + 0.08 * press);
+            col = mix(col, dark > 0.5 ? half3(0.10) : half3(1.0), 0.04 + 0.06 * press);
             // light from the top left: specular sweep on the rim + soft sheen on top
             float2 nd = normalize(nn + float2(0.0001));
             float spec = pow(clamp(dot(nd, normalize(float2(-0.55, -0.85))), 0.0, 1.0), 4.0) * bend;
             float back = pow(clamp(dot(nd, normalize(float2(0.6, 0.8))), 0.0, 1.0), 6.0) * bend;
             float rim = (1.0 - smoothstep(0.6, 2.2, -d));
             float sheen = smoothstep(0.0, 1.0, 1.0 - (p.y - rect.y) / (hs.y * 1.1)) * 0.10;
-            col += half3(spec * 0.75 + back * 0.30 + rim * 0.38 + sheen);
-            // inner shadow along the bottom edge gives thickness
-            col -= half3(clamp(nn.y, 0.0, 1.0) * bend * 0.18);
+            col += half3(spec * 0.32 + back * 0.12 + rim * 0.22 + sheen * 0.5);
+            // a whisper of inner shadow along the bottom edge for thickness
+            col -= half3(clamp(nn.y, 0.0, 1.0) * bend * 0.05);
             // real glass: clear in the middle so what is behind shows through, denser at the rim
-            float body = (useBd > 0.5 ? 1.0 : mix(0.38, 1.0, bend)) + spec * 0.4 + rim * 0.5;
+            float body = (useBd > 0.5 ? 1.0 : mix(0.22, 0.85, bend)) + spec * 0.3 + rim * 0.45;
             float a = aa * alpha * clamp(body, 0.0, 1.0);
             return half4(clamp(col, 0.0, 1.0) * a, a);
         }
