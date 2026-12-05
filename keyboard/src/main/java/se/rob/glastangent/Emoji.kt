@@ -43,4 +43,9 @@ object Ic {
     const val VOLUME_OFF = "\uE04F"
     const val EQ = "\uE1B8"
     const val CHECK = "\uE668"
+    const val CHEV_L = "\uE5CB"
+    const val CHEV_R = "\uE5CC"
+    const val EXPAND = "\uF1CE"
+    const val HAND = "\uE769"
+    const val GRIP = "\uE945"
 }

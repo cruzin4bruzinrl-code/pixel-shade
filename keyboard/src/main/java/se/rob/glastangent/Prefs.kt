@@ -29,6 +29,13 @@ object Prefs {
     /** Split keyboard gap as a fraction of the width (0 = whole). */
     fun split(c: Context) = sp(c).getFloat("split", 0f)
     fun setSplit(c: Context, v: Float) = sp(c).edit().putFloat("split", v).apply()
+    fun oneHand(c: Context) = b(c, "oneHand", false)
+    fun setOneHand(c: Context, v: Boolean) = setB(c, "oneHand", v)
+    /** 1 = docked right (right thumb), 0 = left */
+    fun oneSide(c: Context) = sp(c).getFloat("oneSide", 1f)
+    fun setOneSide(c: Context, v: Float) = sp(c).edit().putFloat("oneSide", v).apply()
+    fun oneScale(c: Context) = sp(c).getFloat("oneScale", 0.8f)
+    fun setOneScale(c: Context, v: Float) = sp(c).edit().putFloat("oneScale", v).apply()
     fun precision(c: Context) = b(c, "precision", true)
     fun setPrecision(c: Context, v: Boolean) = setB(c, "precision", v)
     fun autocorrect(c: Context) = b(c, "autocorrect", true)

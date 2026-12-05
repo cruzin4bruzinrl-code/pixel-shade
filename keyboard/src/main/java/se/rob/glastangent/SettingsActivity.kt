@@ -121,6 +121,16 @@ class SettingsActivity : Activity() {
             c.addView(label("Integritet: Glastangent använder internet bara när du själv trycker på en Gemini-åtgärd. Då skickas bara den valda texten till Googles Gemini-tjänst. Allt annat du skriver stannar i telefonen. I lösenordsfält visas ingen Gemini-knapp.", 13f, fg2).apply { setPadding(0, dp(8f), 0, 0) })
         }
 
+        card("Enhandsläge") { c ->
+            c.addView(label("Tryck på handen i tangentbordets verktygsrad. Tangentbordet krymper och dockar mot sidan där din tumme är. Pilen flyttar det till andra sidan, och du drar i kanten för att ändra bredden. Fyrkanten gör det fullbrett igen.", 14f, fg2))
+            c.addView(switch("Enhandsläge på", Prefs.oneHand(this)) { Prefs.setOneHand(this, it); recreate() })
+            val sideGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+            listOf("Vänster hand", "Höger hand").forEachIndexed { i, n -> sideGroup.addView(RadioButton(this).apply { id = 7400 + i; text = n; setTextColor(fg) }) }
+            sideGroup.check(if (Prefs.oneSide(this) >= 0.5f) 7401 else 7400)
+            sideGroup.setOnCheckedChangeListener { _, id -> Prefs.setOneSide(this, if (id == 7401) 1f else 0f); recreate() }
+            c.addView(sideGroup)
+        }
+
         card("Tumbåge (test)") { c ->
             c.addView(switch("Aktivera gesten", Prefs.arcGesture(this)) { Prefs.setArcGesture(this, it); preview.setArc(Prefs.arc(this)) })
             c.addView(label("Lägg båda tummarna på tangentbordet och dra isär: raderna böjer sig mjukt som ett leende och följer tummarnas naturliga båge, så att mitten kommer närmare. Tangenterna behåller sin storlek. Dra ihop för att släta ut.", 14f, fg2))

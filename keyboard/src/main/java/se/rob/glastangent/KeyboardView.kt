@@ -130,6 +130,34 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     internal val keysTop get() = stripH
     internal val keysH get() = letterRows() * rowH
 
+    // One-handed mode: the keyboard narrows and docks to the side your thumb is on.
+    private var oneP = -1f          // 0 = full width, 1 = one-handed (animated)
+    private var sideP = 1f          // 0 = docked left, 1 = docked right (animated)
+    private var oneScale = 0.8f
+    private var oneAnim: ValueAnimator? = null
+    private fun initOne() { if (oneP < 0f) { oneP = if (Prefs.oneHand(context)) 1f else 0f; sideP = Prefs.oneSide(context); oneScale = Prefs.oneScale(context) } }
+    private fun landscape() = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    internal fun kbW(): Float { initOne(); val w = width.toFloat(); val p = if (landscape()) 0f else oneP; return w - w * (1f - oneScale) * p }
+    internal val kbL get() = (width - kbW()) * sideP
+    internal val kbR get() = kbL + kbW()
+    private fun oneOn() = oneP > 0.5f && !landscape()
+
+    private fun animOne(toP: Float, toSide: Float) {
+        oneAnim?.cancel()
+        val p0 = oneP; val s0 = sideP
+        oneAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 420; interpolator = OvershootInterpolator(0.9f)
+            addUpdateListener { val f = it.animatedValue as Float
+                oneP = (p0 + (toP - p0) * f).coerceIn(0f, 1.05f); sideP = (s0 + (toSide - s0) * f).coerceIn(-0.05f, 1.05f); relayout() }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: android.animation.Animator) { oneP = toP; sideP = toSide; relayout() }
+            })
+            start()
+        }
+        Prefs.setOneHand(context, toP > 0.5f); Prefs.setOneSide(context, toSide)
+        l.feedback(true)
+    }
+
     // Tumbåge: rows bend into a gentle smile that follows both thumbs' natural sweep
     private var arc = -1f
     private var arcCommitted = -1f
@@ -174,11 +202,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 // the extra room for the bend is reserved when the gesture ends; while dragging, rows give a little height
                 val rh = ((keysH + arcRoom() - a * arcMax).coerceAtMost(keysH + arcRoom())) / rows.size
                 val g = if (splittable()) gap.coerceIn(0f, maxGap()) else 0f
-                val full = width - 2 * side
+                val full = kbW() - 2 * side
                 val halfU = layout.units / 2f
                 val halfW = (full - g) / 2f
                 val su = halfW / halfU
-                fun pos(u: Float) = if (g <= 0f) side + u * (full / layout.units)
+                fun pos(u: Float) = if (g <= 0f) kbL + side + u * (full / layout.units)
                     else if (u <= halfU) side + u * su else side + halfW + g + (u - halfU) * su
                 rows.forEachIndexed { ri, row ->
                     val units = row.sumOf { it.w.toDouble() }.toFloat()
@@ -194,7 +222,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                     }
                 }
                 if (a > 0f) {
-                    val cx = width / 2f; val half = width / 2f
+                    val cx = (kbL + kbR) / 2f; val half = kbW() / 2f
                     for (kr in out) {
                         val uu = ((kr.r.centerX() - cx) / half).coerceIn(-1f, 1f)
                         kr.r.offset(0f, a * arcMax * (1f - uu * uu))
@@ -239,19 +267,19 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val bottomH = rowH
         val gridTop = keysTop; val gridH = keysH - bottomH
         val cols = 8; val rowsN = 4
-        val cw = (width - 2 * side) / cols; val ch = gridH / rowsN
+        val cw = (kbW() - 2 * side) / cols; val ch = gridH / rowsN
         emojiList(emojiCat).take(cols * rowsN).forEachIndexed { i, e ->
             val c = i % cols; val r = i / cols
-            emojiCells += e to RectF(side + c * cw, gridTop + r * ch, side + (c + 1) * cw, gridTop + (r + 1) * ch)
+            emojiCells += e to RectF(kbL + side + c * cw, gridTop + r * ch, kbL + side + (c + 1) * cw, gridTop + (r + 1) * ch)
         }
-        val unit = (width - 2 * side) / 11f
+        val unit = (kbW() - 2 * side) / 11f
         val top = keysTop + keysH - bottomH
-        out += KR(Key("ABC", T.ABC, 1.5f), RectF(side, top, side + 1.5f * unit, top + bottomH), 3)
+        out += KR(Key("ABC", T.ABC, 1.5f), RectF(kbL + side, top, kbL + side + 1.5f * unit, top + bottomH), 3)
         for (i in 0..Emoji.cats.size) {
-            val x = side + (1.5f + i) * unit
+            val x = kbL + side + (1.5f + i) * unit
             emojiTabs += i to RectF(x, top, x + unit, top + bottomH)
         }
-        out += KR(Key("", T.DEL, 1.5f), RectF(width - side - 1.5f * unit, top, width - side, top + bottomH), 3)
+        out += KR(Key("", T.DEL, 1.5f), RectF(kbR - side - 1.5f * unit, top, kbR - side, top + bottomH), 3)
     }
 
     // ---- press animation state ---------------------------------------------------------------
@@ -318,6 +346,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             }
             drawPreview(c)
             drawPopup(c)
+            drawSidePanel(c)
         }
         c.restore()
         if (presses.values.any { !(it.down && prog(it.t0, 60) >= 1f) && !(!it.down && prog(it.t0, 200) >= 1f) }) animating = true
@@ -523,12 +552,12 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     private fun drawSuggestions(c: Canvas, list: List<String>, a: Float, live: Boolean) {
         if (a <= 0.01f) return
-        val h = stripH; val w = width.toFloat()
+        val h = stripH; val w = kbR; val L = kbL
         val order = when (list.size) { 1 -> listOf(-1, 0, -1); 2 -> listOf(1, 0, -1); else -> listOf(1, 0, 2) }
-        val sw = (w - 2 * side) / 3f
+        val sw = (w - L - 2 * side) / 3f
         val dy = (1f - a) * dp(6f) * (if (live) 1f else -1f)
         order.forEachIndexed { i, si ->
-            val r = RectF(side + i * sw, 0f, side + (i + 1) * sw, h)
+            val r = RectF(L + side + i * sw, 0f, L + side + (i + 1) * sw, h)
             if (si >= 0 && si < list.size) {
                 val s = list[si]
                 if (live) stripSlots += "s:$s" to r
@@ -544,17 +573,19 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     private fun drawToolbar(c: Canvas, a: Float, live: Boolean) {
         if (a <= 0.01f) return
-        val h = stripH; val w = width.toFloat(); val sz = dp(44f)
+        val h = stripH; val w = kbR; val L = kbL; val sz = dp(44f)
         val slots = ArrayList<Pair<String, RectF>>()
         val left: List<String> = if (mode == Mode.EMOJI) emptyList() else listOfNotNull(if (showGemini) "gem" else null, Ic.MOOD, if (hasClip) Ic.PASTE else null)
-        left.forEachIndexed { i, ic -> slots += "i:$ic" to RectF(side + dp(4f) + i * sz, 0f, side + dp(4f) + (i + 1) * sz, h) }
-        listOf(Ic.HIDE, Ic.SETTINGS, Ic.PALETTE, "vol").forEachIndexed { i, ic ->
+        left.forEachIndexed { i, ic -> slots += "i:$ic" to RectF(L + side + dp(4f) + i * sz, 0f, L + side + dp(4f) + (i + 1) * sz, h) }
+        val right = if (oneOn()) listOf(Ic.HIDE, "vol") else listOf(Ic.HIDE, Ic.SETTINGS, Ic.PALETTE, "vol", "hand")
+        right.forEachIndexed { i, ic ->
             slots += "i:$ic" to RectF(w - side - dp(4f) - (i + 1) * sz, 0f, w - side - dp(4f) - i * sz, h)
         }
         if (live) stripSlots += slots
         for ((id, r) in slots) {
             if (live && pressedSlot == id) { fill.color = t.pressed; c.drawCircle(r.centerX(), r.centerY(), dp(19f), fill) }
             if (id == "i:gem") sparkle(c, r.centerX(), r.centerY(), dp(22f), 0f, a)
+            else if (id == "i:hand") icon(c, Ic.HAND, r.centerX(), r.centerY(), 22f, t.modText.alpha(220).mul(a), false)
             else if (id == "i:vol") icon(c, if (Prefs.sound(context)) Ic.VOLUME else Ic.VOLUME_OFF, r.centerX(), r.centerY(), 22f, t.modText.alpha(220).mul(a), false)
             else icon(c, id.substring(2), r.centerX(), r.centerY(), 22f, t.modText.alpha(220).mul(a), false)
         }
@@ -563,9 +594,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private fun drawSoundPanel(c: Canvas) {
         val a = ease(prog(panelAt, 200))
         if (a < 1f) animating = true
-        val h = stripH; val w = width.toFloat()
+        val h = stripH; val w = kbR
         val on = Prefs.sound(context)
-        val mute = RectF(side + dp(2f), 0f, side + dp(46f), h)
+        val mute = RectF(kbL + side + dp(2f), 0f, kbL + side + dp(46f), h)
         val done = RectF(w - side - dp(46f), 0f, w - side - dp(2f), h)
         text.typeface = gsfMed; text.textSize = dp(13.5f)
         val name = Sounds.styles[Prefs.soundStyle(context).coerceIn(0, Sounds.styles.size - 1)]
@@ -590,6 +621,76 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         text.color = (if (pressedSlot == "i:style") t.accentText else t.modText).mul(a)
         c.drawText(name, chip.centerX() + dp(10f), chip.centerY() + dp(4.5f), text)
         icon(c, Ic.CHECK, done.centerX(), done.centerY() + dy, 22f, t.modText.mul(a), false)
+    }
+
+    private val sideHits = ArrayList<Pair<String, RectF>>()
+    private var resizing = false
+    private var pressedSide: String? = null
+
+    /** The free strip beside the one-handed keyboard: swap side, back to full width, grip to resize. */
+    private fun drawSidePanel(c: Canvas) {
+        sideHits.clear()
+        if (landscape() || oneP <= 0.01f) return
+        val a = oneP.coerceIn(0f, 1f)
+        val right = sideP >= 0.5f
+        val pl = if (right) 0f else kbR; val pr = if (right) kbL else width.toFloat()
+        if (pr - pl < dp(30f)) return
+        val cx = (pl + pr) / 2
+        val top = keysTop; val bottom = keysTop + keysH
+        val cy = (top + bottom) / 2
+        val bs = min(dp(44f), pr - pl - dp(8f))
+        val items = listOf("swap" to (if (right) Ic.CHEV_L else Ic.CHEV_R), "full" to Ic.EXPAND, "pal" to Ic.PALETTE, "set" to Ic.SETTINGS)
+        val gapY = dp(10f)
+        val totalH = items.size * bs + (items.size - 1) * gapY
+        items.forEachIndexed { i, (id, ic) ->
+            val y = cy - totalH / 2 + i * (bs + gapY)
+            val rr = RectF(cx - bs / 2, y, cx + bs / 2, y + bs)
+            sideHits += id to rr
+            fill.color = (if (pressedSide == id) t.accent else t.mod).mul(a)
+            c.drawRoundRect(rr, bs / 2, bs / 2, fill)
+            icon(c, ic, rr.centerX(), rr.centerY(), 20f, (if (pressedSide == id) t.accentText else t.modText).mul(a), false)
+        }
+        // grip on the keyboard's inner edge
+        val gx = if (right) kbL else kbR
+        fill.color = t.hint.alpha(if (resizing) 200 else 110).mul(a)
+        c.drawRoundRect(gx - dp(2f), cy - dp(28f), gx + dp(2f), cy + dp(28f), dp(2f), dp(2f), fill)
+    }
+
+    /** Touch in the side panel: returns true if it was handled. */
+    private fun sideTouch(e: MotionEvent): Boolean {
+        if (!oneOn() || mode == Mode.GEMINI) return false
+        val right = sideP >= 0.5f
+        val x = e.x; val y = e.y
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (y < keysTop) return false
+                val inPanel = if (right) x < kbL + dp(10f) else x > kbR - dp(10f)
+                if (!inPanel) return false
+                pressedSide = sideHits.firstOrNull { it.second.contains(x, y) }?.first
+                if (pressedSide == null) resizing = true
+                l.feedback(); invalidate(); return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (resizing) {
+                    val w = if (right) width - x else x
+                    oneScale = (w / width).coerceIn(0.6f, 0.92f); relayout(); return true
+                }
+                return pressedSide != null
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (resizing) { resizing = false; Prefs.setOneScale(context, oneScale); l.feedback(); invalidate(); return true }
+                val id = pressedSide ?: return false
+                pressedSide = null; invalidate()
+                if (e.actionMasked == MotionEvent.ACTION_UP && sideHits.any { it.first == id && it.second.contains(x, y) }) when (id) {
+                    "swap" -> animOne(1f, if (right) 0f else 1f)
+                    "full" -> animOne(0f, sideP)
+                    "pal" -> l.onCycleTheme()
+                    "set" -> l.onSettings()
+                }
+                return true
+            }
+        }
+        return false
     }
 
     private fun setVolumeAt(x: Float) {
@@ -756,6 +857,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (mode == Mode.GEMINI) { gem.touch(e); return true }
+        if ((resizing || pressedSide != null || e.actionMasked == MotionEvent.ACTION_DOWN) && sideTouch(e)) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 if (e.actionMasked == MotionEvent.ACTION_DOWN) { splitting = false; ptrs.clear() }
@@ -988,6 +1090,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             Ic.SETTINGS -> l.onSettings()
             Ic.PALETTE -> l.onCycleTheme()
             Ic.HIDE -> playExit { l.onHide() }
+            "hand" -> animOne(1f, Prefs.oneSide(context))
             "vol" -> { soundPanel = true; panelAt = now(); invalidate() }
             "mute" -> { Prefs.setSound(context, !Prefs.sound(context)); if (Prefs.sound(context)) l.sound(Sounds.KEY); invalidate() }
             "style" -> { Prefs.setSoundStyle(context, (Prefs.soundStyle(context) + 1) % Sounds.styles.size)
