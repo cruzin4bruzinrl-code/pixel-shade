@@ -31,7 +31,11 @@ object Prefs {
         ?: floatArrayOf(0.18f, 0.45f, 0.73f)[height(c).coerceIn(0, 2)]
     fun setKbSize(c: Context, v: Float) = sp(c).edit().putFloat("kbSize", v).apply()
     /** How far the board is pulled down (0 = full size, 1 = smallest, near your thumb). */
-    fun dropLevel(c: Context) = sp(c).getFloat("dropLevel", 0f)
+    fun dropLevel(c: Context): Float {
+        // sizes saved by the old strip-drag could leave the board stuck small: start fresh once
+        if (!sp(c).getBoolean("dropV2", false)) { sp(c).edit().putBoolean("dropV2", true).putFloat("dropLevel", 0f).apply() }
+        return sp(c).getFloat("dropLevel", 0f)
+    }
     fun setDropLevel(c: Context, v: Float) = sp(c).edit().putFloat("dropLevel", v).apply()
     /** Split keyboard gap as a fraction of the width (0 = whole). */
     fun split(c: Context) = sp(c).getFloat("split", 0f)

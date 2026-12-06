@@ -702,10 +702,13 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         c.save()
         val ch = cardH()
         if (ch > 0f) {
+            // the grip and card always sit at the very top of the window, right above the (possibly shrunken) board
+            c.save(); c.translate(0f, -off)
             withAlpha(c, 1f - exitP) {
                 drawGrip(c)
                 if (ch > gripH) { c.save(); c.translate(0f, gripH); drawTransCard(c, ch - gripH); c.restore() }
             }
+            c.restore()
             c.translate(0f, ch)
         }
         if (exitP > 0f) { c.translate(0f, exitP * dp(44f)); c.scale(1f - 0.03f * exitP, 1f - 0.03f * exitP, width / 2f, height.toFloat()) }
@@ -1792,8 +1795,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val shift = height - contentH() + cardH()
-        if (e.actionMasked == MotionEvent.ACTION_DOWN) cardTouching = e.y - (height - contentH()) < cardH()
-        if (cardTouching) { cardTouch(e, height - contentH()); return true }
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) cardTouching = e.y < cardH()
+        if (cardTouching) { cardTouch(e, 0f); return true }
         if (shift != 0f) {
             val ev = MotionEvent.obtain(e); ev.offsetLocation(0f, -shift)
             val r = touchMapped(ev); ev.recycle(); return r
