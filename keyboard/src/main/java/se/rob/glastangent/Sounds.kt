@@ -19,7 +19,7 @@ import kotlin.math.sin
  */
 object Sounds {
     const val KEY = 0; const val DEL = 1; const val SPACE = 2; const val ENTER = 3
-    val styles = listOf("Pixel", "Mekanisk klick", "Mekanisk dov", "Bubbla", "Skrivmaskin", "Trä", "Glas", "Retro", "Droppe", "Mjuk", "Kristall", "Pop")
+    val styles = listOf("Pixel", "Mekanisk klick", "Mekanisk dov", "Bubbla", "Skrivmaskin", "Trä", "Glas", "Retro", "Droppe", "Mjuk", "Kristall", "Pop", "Marimba", "Kalimba", "Bambu", "Laser", "Synth", "Regndroppe", "Penna", "Knäpp")
 
     private var pool: SoundPool? = null
     private var ids = IntArray(4)
@@ -33,7 +33,7 @@ object Sounds {
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
         ids = IntArray(4) { kind ->
-            val f = File(ctx.cacheDir, "snd2_${style}_$kind.wav")
+            val f = File(ctx.cacheDir, "snd3_${style}_$kind.wav")
             if (!f.exists()) writeWav(f, synth(style, kind))
             p.load(f.path, 1)
         }
@@ -59,7 +59,7 @@ object Sounds {
     private fun synth(style: Int, kind: Int): ShortArray {
         val rnd = java.util.Random(31L * style + kind)
         val pitch = when (kind) { DEL -> 0.8; SPACE -> 0.65; ENTER -> 0.75; else -> 1.0 }
-        val base = doubleArrayOf(0.04, 0.07, 0.08, 0.09, 0.06, 0.07, 0.16, 0.06, 0.12, 0.05, 0.22, 0.06)[style.coerceIn(0, 11)]
+        val base = doubleArrayOf(0.04, 0.07, 0.08, 0.09, 0.06, 0.07, 0.16, 0.06, 0.12, 0.05, 0.22, 0.06, 0.18, 0.26, 0.09, 0.10, 0.12, 0.08, 0.06, 0.05)[style.coerceIn(0, 19)]
         val dur = base * (if (kind == SPACE || kind == ENTER) 1.3 else 1.0)
         val n = (SR * dur).toInt()
         val out = DoubleArray(n)
@@ -106,6 +106,26 @@ object Sounds {
                     val f = 300 * pitch * (1 + 6 * exp(-t * 120))
                     sin(2 * PI * f * t) * exp(-t * 70)
                 }
+                12 -> { // marimba: warm wooden bar with its 4th harmonic
+                    val f = 523 * pitch
+                    (sin(2 * PI * f * t) + 0.35 * sin(2 * PI * f * 4 * t) * exp(-t * 40)) * exp(-t * 22)
+                }
+                13 -> { // kalimba: plucked metal tine, slight shimmer
+                    val f = 784 * pitch
+                    (sin(2 * PI * f * t) + 0.25 * sin(2 * PI * f * 5.4 * t) * exp(-t * 60)) * exp(-t * 14) + noise * exp(-t * 900) * 0.15
+                }
+                14 -> { // bamboo: hollow knock
+                    lp += (noise - lp) * 0.25
+                    sin(2 * PI * 640 * pitch * t) * exp(-t * 55) + lp * exp(-t * 300) * 0.6
+                }
+                15 -> { val f = (2600 - 22000 * t).coerceAtLeast(250.0) * pitch; sin(2 * PI * f * t) * exp(-t * 26) * 0.8 }   // laser
+                16 -> { // synth: soft saw through a closing filter
+                    val f = 330 * pitch; val saw = 2 * ((f * t) % 1.0) - 1
+                    lp += (saw - lp) * (0.35 * exp(-t * 25) + 0.03); lp * exp(-t * 18)
+                }
+                17 -> { val f = 1900 * pitch + 9000 * t; sin(2 * PI * f * t) * exp(-t * 60) * 0.9 }                    // raindrop
+                18 -> { lp2 += (noise - lp2) * 0.85; (noise - lp2) * exp(-t * 110) * 0.7 }                             // pencil scratch
+                19 -> noise * exp(-t * 520) + sin(2 * PI * 1800 * pitch * t) * exp(-t * 160) * 0.35                    // finger snap
                 else -> { // Pixel: soft, short filtered tick
                     lp += (noise - lp) * 0.3
                     lp * exp(-t * 260) * 0.8 + sin(2 * PI * 900 * pitch * t) * exp(-t * 300) * 0.25

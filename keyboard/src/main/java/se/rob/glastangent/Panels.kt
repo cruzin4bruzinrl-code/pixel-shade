@@ -44,6 +44,7 @@ internal class ClipPanel(private val v: KeyboardView) {
     private var headerPressed: String? = null
     private val headerHits = ArrayList<Pair<String, RectF>>()
     private val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val imgPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private fun now() = SystemClock.uptimeMillis()
     private fun dp(x: Float) = v.dp(x)
     private fun ease(f: Float) = 1f - (1f - f).pow(3)
@@ -53,7 +54,8 @@ internal class ClipPanel(private val v: KeyboardView) {
         val c = pressed ?: return@Runnable
         if (swiping || scrolling) return@Runnable
         longFired = true
-        Clips.togglePin(v.context, c.clip); c.bounceAt = now()
+        if (c.clip.uri != null) Clips.pinImage(v.context, c.clip) else Clips.togglePin(v.context, c.clip)
+        c.bounceAt = now()
         v.listener.feedback(true)
         reload(keepPositions = true)
     }
@@ -105,7 +107,10 @@ internal class ClipPanel(private val v: KeyboardView) {
         val colY = floatArrayOf(0f, 0f)
         tp.typeface = v.gsf; tp.textSize = dp(14.5f)
         for (cd in cards) {
-            if (cd.layout == null || cd.w != colW) {
+            if (cd.clip.uri != null && (cd.layout == null || cd.w != colW)) {
+                cd.layout = StaticLayout.Builder.obtain("", 0, 0, tp, 10).build(); cd.w = colW
+                cd.h = colW * 1.25f
+            } else if (cd.layout == null || cd.w != colW) {
                 tp.color = t.text
                 val sl = StaticLayout.Builder.obtain(cd.clip.text, 0, cd.clip.text.length, tp, (colW - dp(28f)).toInt().coerceAtLeast(10))
                     .setAlignment(TextLayout.Alignment.ALIGN_NORMAL).setMaxLines(5).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
@@ -125,6 +130,7 @@ internal class ClipPanel(private val v: KeyboardView) {
             c.drawText("Inget kopierat än", a.centerX(), a.centerY() - dp(8f), v.text)
             v.text.typeface = v.gsf; v.text.textSize = dp(13.5f); v.text.color = t.hint
             c.drawText("Allt du kopierar samlas här. Håll på ett kort för att fästa det.", a.centerX(), a.centerY() + dp(16f), v.text)
+            if (!Shots.allowed(v.context)) c.drawText("Tillåt bilder i Glastangent för att se dina skärmbilder.", a.centerX(), a.centerY() + dp(36f), v.text)
         }
         cards.forEachIndexed { i, cd ->
             if (cd.x.isNaN()) { cd.x = cd.tx; cd.y = cd.ty }
@@ -162,12 +168,27 @@ internal class ClipPanel(private val v: KeyboardView) {
                 c.drawRoundRect(RectF(r).apply { inset(dp(1f), dp(1f)) }, rad, rad, v.stroke)
                 v.stroke.shader = null; v.stroke.alpha = 255
             }
-            c.save(); c.translate(r.left + dp(14f), r.top + dp(12f))
-            cd.layout?.paint?.color = t.text; cd.layout?.paint?.alpha = (255 * alpha).toInt()
-            cd.layout?.draw(c); c.restore()
+            val uri = cd.clip.uri
+            if (uri != null) {
+                val bmp = Shots.thumb(v.context, uri) { v.invalidate() }
+                val ir = RectF(r).apply { inset(dp(5f), dp(5f)); bottom -= dp(20f) }
+                c.save()
+                c.clipPath(Path().apply { addRoundRect(ir, rad - dp(4f), rad - dp(4f), Path.Direction.CW) })
+                if (bmp != null) {
+                    val sc = max(ir.width() / bmp.width, ir.height() / bmp.height)
+                    val bw = bmp.width * sc; val bh = bmp.height * sc
+                    imgPaint.alpha = (255 * alpha).toInt()
+                    c.drawBitmap(bmp, null, RectF(ir.centerX() - bw / 2, ir.top, ir.centerX() + bw / 2, ir.top + bh), imgPaint)
+                } else { v.fill.color = t.mod; c.drawRect(ir, v.fill) }
+                c.restore()
+            } else {
+                c.save(); c.translate(r.left + dp(14f), r.top + dp(12f))
+                cd.layout?.paint?.color = t.text; cd.layout?.paint?.alpha = (255 * alpha).toInt()
+                cd.layout?.draw(c); c.restore()
+            }
             v.text.textAlign = Paint.Align.LEFT; v.text.typeface = v.gsf; v.text.textSize = dp(11.5f)
             v.text.color = t.hint.alpha((((t.hint ushr 24) and 255) * alpha).toInt())
-            c.drawText(Clips.ago(cd.clip.time), r.left + dp(14f), r.bottom - dp(12f), v.text)
+            c.drawText((if (uri != null) "Skärmbild · " else "") + Clips.ago(cd.clip.time), r.left + dp(14f), r.bottom - dp(9f), v.text)
             v.text.textAlign = Paint.Align.CENTER
             if (cd.clip.pinned) v.icon(c, Ic.PIN, r.right - dp(18f), r.bottom - dp(17f), 16f, t.accent.alpha((255 * alpha).toInt()), true)
             c.restore()
@@ -226,7 +247,11 @@ internal class ClipPanel(private val v: KeyboardView) {
                         else springBack(cd)
                     } else if (!scrolling && !longFired && e.actionMasked == MotionEvent.ACTION_UP) {
                         cd.flyAt = now(); v.listener.feedback()
-                        v.postDelayed({ v.listener.clipPaste(cd.clip.text); v.closePanel() }, 300)
+                        v.postDelayed({
+                            val u = cd.clip.uri
+                            if (u != null) v.listener.clipPasteImage(u) else v.listener.clipPaste(cd.clip.text)
+                            v.closePanel()
+                        }, 300)
                     }
                 }
                 if (!scrolling) vel = 0f

@@ -130,6 +130,9 @@ class SettingsActivity : Activity() {
         card("Urklipp och verktyg") { c ->
             c.addView(label("Allt du kopierar sparas som glaskort under urklippsikonen. Tryck för att klistra in, svep åt sidan för att ta bort, håll inne för att fästa. Lösenord och annat som markerats som känsligt sparas aldrig.\n\nHåll inne en ikon i verktygsraden för att ordna, lägga till eller ta bort verktyg.\n\nHåll inne eller dra på mellanslaget: tangentbordet blir en styrplatta och markören glider åt alla håll.", 14f, fg2))
             c.addView(switch("Spara urklippshistorik", Prefs.clipHistory(this)) { Prefs.setClipHistory(this, it) })
+            c.addView(button(if (Shots.allowed(this)) "✓ Skärmbilder visas i urklipp" else "Visa mina skärmbilder i urklipp") {
+                requestPermissions(arrayOf(android.Manifest.permission.READ_MEDIA_IMAGES), 77)
+            })
             c.addView(button("Rensa urklippshistorik") { Clips.clearAll(this); Toast.makeText(this, "Rensad", Toast.LENGTH_SHORT).show() })
         }
 

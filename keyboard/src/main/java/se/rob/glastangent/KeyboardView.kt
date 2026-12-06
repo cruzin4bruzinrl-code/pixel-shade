@@ -47,6 +47,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         /** Next-letter probabilities for the word being typed (for precise key detection). */
         fun prior(): Map<Char, Float>? = null
         fun clipPaste(text: String) {}
+        fun clipPasteImage(uri: String) {}
         fun onCursorV(steps: Int) {}
         // Gemini panel
         fun geminiRun(action: Gemini.Action, text: String)
@@ -88,6 +89,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     var navInset = 0
         set(v) { if (field != v) { field = v; requestLayout() } }
     var showPopups = true
+    /** Something you just copied or a screenshot you just took, offered in the toolbar for pasting. */
+    class Recent(val text: String?, val uri: String?)
+    private var recentAt = 0L
+    var recent: Recent? = null
+        set(v) { if (field !== v) { field = v; recentAt = now(); stripAt = now(); invalidate() } }
     /** The IME draws the tint on its window (so it also covers the nav bar); the settings preview draws it here. */
     var drawBg = false
 
@@ -538,6 +544,10 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         }
     }
 
+    /** Glass themes: the sheet gets rounded top corners and a soft light edge instead of a hard line. */
+    internal fun topRadius() = if (t.glass > 0) dp(26f) else 0f
+    private val topPath = Path()
+
     private fun drawAll(c: Canvas) {
         // never show an empty keyboard: rebuild if the keys went missing
         if (keys.isEmpty() && width > 0 && !panelMode()) relayout()
@@ -547,6 +557,13 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (themeFrom != null) animating = true
         val exitP = if (exitAt != 0L) ease(prog(exitAt, 160)) else 0f
         if (exitAt != 0L) animating = true
+        val rTop = topRadius()
+        var topClip = -1
+        if (rTop > 0f) {
+            topPath.reset()
+            topPath.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat() + rTop), floatArrayOf(rTop, rTop, rTop, rTop, 0f, 0f, 0f, 0f), Path.Direction.CW)
+            topClip = c.save(); c.clipPath(topPath)
+        }
         if (drawBg) c.drawColor(t.bg)
         if (t.glass > 0) drawBackdrop(c)
         if (t.glass > 0) {
@@ -620,6 +637,16 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         }
         c.restore()
         if (dropped) drawDropHandle(c)
+        if (topClip >= 0) {
+            // soft light rim along the rounded top edge
+            stroke.strokeWidth = dp(1.2f)
+            stroke.shader = LinearGradient(0f, 0f, width.toFloat(), 0f,
+                intArrayOf(Color.WHITE.alpha(30), Color.WHITE.alpha(if (t.dark) 120 else 200), Color.WHITE.alpha(30)), null, Shader.TileMode.CLAMP)
+            val inset = dp(0.6f)
+            c.drawPath(Path().apply { addRoundRect(RectF(inset, inset, width - inset, height + rTop), floatArrayOf(rTop, rTop, rTop, rTop, 0f, 0f, 0f, 0f), Path.Direction.CW) }, stroke)
+            stroke.shader = null
+            c.restoreToCount(topClip)
+        }
         if (presses.values.any { !(it.down && prog(it.t0, 60) >= 1f) && !(!it.down && prog(it.t0, 200) >= 1f) }) animating = true
         presses.entries.removeAll { !it.value.down && prog(it.value.t0, 200) >= 1f }
         if (prog(shiftAt, 140) < 1f || prog(stripAt, 180) < 1f) animating = true
@@ -690,8 +717,14 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val rad = min(dp(t.radiusDp), r.height() / 2)
         if (kr.depth > 0f) c.translate(0f, 0f)
         if (t.glass == 2 && k.t != T.ENTER && GlassFx.error == null) {
+            fill.color = Color.BLACK.alpha(if (t.dark) 40 else 20).mul(alpha)
+            c.drawRoundRect(r.left, r.top + dp(1.5f), r.right, r.bottom + dp(1.5f), rad, rad, fill)
             if (!GlassFx.drawLiquidKey(c, r, rad, press, t.dark, width.toFloat(), height.toFloat(), auroraTime(), auroraCols,
                 alpha * (1f - kr.depth * 0.6f))) { fill.color = keyFill(k).mul(alpha); c.drawRoundRect(r, rad, rad, fill) }
+            // crisp outline so every key reads clearly even on bright backgrounds
+            stroke.shader = null; stroke.strokeWidth = dp(1f)
+            stroke.color = (if (t.dark) Color.WHITE.alpha(90) else Color.BLACK.alpha(28)).mul(alpha)
+            c.drawRoundRect(RectF(r).apply { inset(dp(0.5f), dp(0.5f)) }, rad, rad, stroke)
             if (k.t == T.SHIFT && shiftLevel() > 0f) { fill.color = t.accent.alpha((90 * shiftLevel()).toInt()); c.drawRoundRect(r, rad, rad, fill) }
             drawLabel(c, k, r, alpha * (1f - kr.depth * 0.8f) * labelFade)
             c.restore()
@@ -702,8 +735,17 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             c.drawRoundRect(r.left, r.top + dp(1.5f), r.right, r.bottom + dp(1.5f), rad, rad, fill)
         }
         if (kr.depth > 0f) { fill.color = Color.BLACK.alpha((140 * kr.depth).toInt()); }
+        if (t.glass == 1) {   // frost: lifted keys with a soft shadow so they stand out on any background
+            fill.color = Color.BLACK.alpha(if (t.dark) 45 else 24).mul(alpha)
+            c.drawRoundRect(r.left, r.top + dp(1.5f), r.right, r.bottom + dp(1.5f), rad, rad, fill)
+        }
         fill.color = keyFill(k).mul(alpha)
         c.drawRoundRect(r, rad, rad, fill)
+        if (t.glass == 1) {
+            stroke.shader = null; stroke.strokeWidth = dp(1f)
+            stroke.color = (if (t.dark) Color.WHITE.alpha(55) else Color.BLACK.alpha(20)).mul(alpha)
+            c.drawRoundRect(RectF(r).apply { inset(dp(0.5f), dp(0.5f)) }, rad, rad, stroke)
+        }
         if (press > 0f) {
             fill.color = (if (t.glass == 2) Color.WHITE.alpha(if (t.dark) 34 else 70) else t.pressed).mul(press * alpha)
             c.drawRoundRect(r, rad, rad, fill)
@@ -870,9 +912,34 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val h = stripH; val w = kbR; val L = kbL; val sz = dp(44f)
         val slots = ArrayList<Pair<String, RectF>>()
         val hide = RectF(w - side - dp(4f) - sz, 0f, w - side - dp(4f), h)
-        val fit = ((hide.left - (L + side + dp(4f))) / sz).toInt()
+        var startX = L + side + dp(4f)
+        val rc = recent
+        if (rc != null && mode != Mode.EMOJI) {
+            val ip = ease(prog(recentAt, 320))
+            if (ip < 1f) animating = true
+            val label = rc.text?.replace('\n', ' ')?.trim() ?: "Skärmbild"
+            text.typeface = gsfMed; text.textSize = dp(14f)
+            val maxW = (hide.left - startX) * 0.62f
+            val cw = min(maxW, text.measureText(label) + dp(if (rc.uri != null) 58f else 50f))
+            val chip = RectF(startX, dp(7f) + (1f - ip) * dp(8f), startX + cw, h - dp(7f) + (1f - ip) * dp(8f))
+            if (live) stripSlots += "r:chip" to chip
+            fill.color = (if (live && pressedSlot == "r:chip") t.accent else t.mod).mul(a * ip)
+            c.drawRoundRect(chip, chip.height() / 2, chip.height() / 2, fill)
+            if (rc.uri != null) {
+                val bmp = Shots.thumb(context, rc.uri) { invalidate() }
+                val ir = RectF(chip.left + dp(5f), chip.top + dp(4f), chip.left + dp(5f) + chip.height() - dp(8f), chip.bottom - dp(4f))
+                if (bmp != null) { c.save(); c.clipPath(Path().apply { addRoundRect(ir, dp(8f), dp(8f), Path.Direction.CW) })
+                    c.drawBitmap(bmp, null, ir, null); c.restore() }
+            } else icon(c, Ic.PASTE, chip.left + dp(20f), chip.centerY(), 18f, t.modText.mul(a * ip), false)
+            text.textAlign = Paint.Align.LEFT; text.color = t.modText.mul(a * ip)
+            val tx = chip.left + dp(if (rc.uri != null) 44f else 38f)
+            c.drawText(TextUtils.ellipsize(label, text, chip.right - tx - dp(12f), TextUtils.TruncateAt.END).toString(), tx, chip.centerY() + dp(5f), text)
+            text.textAlign = Paint.Align.CENTER
+            startX = chip.right + dp(6f)
+        }
+        val fit = ((hide.left - startX) / sz).toInt()
         val list = Prefs.tools(context).filter { it != "gem" || showGemini }.take(fit.coerceAtLeast(0))
-        list.forEachIndexed { i, id -> slots += "t:$id" to RectF(L + side + dp(4f) + i * sz, 0f, L + side + dp(4f) + (i + 1) * sz, h) }
+        list.forEachIndexed { i, id -> slots += "t:$id" to RectF(startX + i * sz, 0f, startX + (i + 1) * sz, h) }
         slots += "t:hide" to hide
         if (live) stripSlots += slots
         for ((id, r) in slots) {
@@ -1585,6 +1652,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     private fun stripTap(s: String) {
         if (s.startsWith("s:")) { l.onSuggestion(s.substring(2)); return }
+        if (s == "r:chip") {
+            val rc = recent ?: return
+            if (rc.uri != null) l.clipPasteImage(rc.uri) else l.clipPaste(rc.text ?: "")
+            recent = null; return
+        }
         if (s.startsWith("t:")) {
             when (s.substring(2)) {
                 "gem" -> l.onGemini()

@@ -72,7 +72,8 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     private fun blurOk() = try { wm.isCrossWindowBlurEnabled } catch (_: Exception) { false }
 
-    private val winBg = ColorDrawable(Color.TRANSPARENT)
+    private val winBg = android.graphics.drawable.GradientDrawable().apply { setColor(Color.TRANSPARENT) }
+    private val android.graphics.drawable.GradientDrawable.colorInt get() = color?.defaultColor ?: Color.TRANSPARENT
     private var bgAnim: android.animation.ValueAnimator? = null
 
     /** Window-level setup: translucent IME window, tint behind keys and nav bar, real background blur. */
@@ -83,14 +84,16 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         kv?.showGemini = Prefs.geminiButton(this)
         val w = window?.window ?: return
         w.setFormat(PixelFormat.TRANSLUCENT)
-        if (w.decorView.background !== winBg) { winBg.color = t.bg; w.setBackgroundDrawable(winBg) }
+        val rr = if (t.glass > 0) 26f * resources.displayMetrics.density else 0f
+        winBg.cornerRadii = floatArrayOf(rr, rr, rr, rr, 0f, 0f, 0f, 0f)
+        if (w.decorView.background !== winBg) { winBg.setColor(t.bg); w.setBackgroundDrawable(winBg) }
         // tint crossfades with the keys when the theme changes
-        val from = winBg.color
+        val from = winBg.colorInt
         if (from != t.bg) {
             bgAnim?.cancel()
             bgAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 280
-                addUpdateListener { winBg.color = lerpColor(from, t.bg, it.animatedValue as Float) }
+                addUpdateListener { winBg.setColor(lerpColor(from, t.bg, it.animatedValue as Float)) }
                 start()
             }
         }
@@ -107,8 +110,6 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onStartInputView(ei: EditorInfo, restarting: Boolean) {
-        // grab what is on screen before the keyboard slides in (glass themes only)
-        if (!isInputViewShown && Themes.get(this).glass > 0) Backdrop.capture { kv?.invalidate() }
         super.onStartInputView(ei, restarting)
         Pal.refresh(this)
         if (kv == null) setInputView(onCreateInputView())
@@ -139,14 +140,32 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         v.showGemini = Prefs.geminiButton(this) && !password && !numPassword
         v.relayout()
         v.resetTransient()
-        if (!restarting) v.playEnter()
+        if (!restarting) { v.playEnter(); offerRecent() }
         updateShift(); updateSuggestions()
     }
 
-    override fun onWindowHidden() {
-        super.onWindowHidden()
-        // refresh the backdrop once the keyboard is gone, ready for next time
-        if (Themes.get(this).glass > 0) kv?.postDelayed({ if (!isInputViewShown) Backdrop.capture { } }, 450)
+    /**
+     * Glass needs to know what is really behind the keyboard: when it appears, it turns invisible for a
+     * moment, the backdrop service takes one screenshot, then the keys rise in over the blurred copy.
+     */
+    private fun captureBehind() {
+        val v = kv ?: return
+        if (Themes.get(this, Prefs.theme(this), blurOk()).glass == 0 || !Backdrop.available()) return
+        Backdrop.clear = null; Backdrop.frost = null
+        val target = Themes.get(this, Prefs.theme(this), blurOk()).bg
+        bgAnim?.cancel()
+        v.alpha = 0f; winBg.setColor(Color.TRANSPARENT)
+        var done = false
+        val restore = {
+            if (!done) {
+                done = true
+                winBg.setColor(target)
+                v.animate().alpha(1f).setDuration(200).start()
+                v.playEnter()
+            }
+        }
+        v.postDelayed({ Backdrop.capture { restore() } }, 60)
+        v.postDelayed({ restore() }, 800)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -214,6 +233,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun onText(s: String) {
         val ic = currentInputConnection ?: return
+        kv?.recent = null
         if (s.length == 1 && s[0] in ".,!?" && kv?.mode == KeyboardView.Mode.LETTERS && !autoSpace) autocorrect(ic)
         else undoFix = null
         val v = kv
@@ -304,6 +324,40 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun clipPaste(text: String) { currentInputConnection?.commitText(text, 1) }
 
+    /** Pastes a screenshot: straight into the field if the app takes images, otherwise onto the clipboard. */
+    override fun clipPasteImage(uri: String) {
+        val main = android.os.Handler(mainLooper)
+        Thread {
+            val share = Shots.shareable(this, uri)
+            main.post {
+                if (share == null) { android.widget.Toast.makeText(this, "Kunde inte läsa bilden", android.widget.Toast.LENGTH_SHORT).show(); return@post }
+                val mimes = currentInputEditorInfo?.contentMimeTypes ?: emptyArray()
+                val ok = mimes.any { android.content.ClipDescription.compareMimeTypes("image/png", it) }
+                if (ok) {
+                    val info = android.view.inputmethod.InputContentInfo(share, android.content.ClipDescription("Skärmbild", arrayOf("image/png")), null)
+                    currentInputConnection?.commitContent(info, android.view.inputmethod.InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)
+                } else {
+                    ignoreClip = true
+                    getSystemService(ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newUri(contentResolver, "Skärmbild", share))
+                    android.widget.Toast.makeText(this, "Appen tar inte emot bilder här – bilden ligger i urklipp, håll inne i fältet och välj Klistra in", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    private var ignoreClip = false
+    private var lastOffered = 0L
+
+    /** Offers what you just copied, or the screenshot you just took, when you tap into a field. */
+    private fun offerRecent() {
+        val v = kv ?: return
+        val now = System.currentTimeMillis()
+        val txt = Clips.latestText(this)?.takeIf { now - it.time < 180_000 && it.time > lastOffered }
+        val shot = Shots.recent(this, 1).firstOrNull()?.takeIf { now - it.time < 180_000 && it.time > lastOffered }
+        val pick = listOfNotNull(txt, shot).maxByOrNull { it.time }
+        v.recent = pick?.let { lastOffered = it.time; KeyboardView.Recent(if (it.uri == null) it.text else null, it.uri) }
+    }
+
     override fun onCursorV(steps: Int) {
         val code = if (steps < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
         repeat(kotlin.math.abs(steps)) { sendDownUpKeyEvents(code) }
@@ -320,6 +374,8 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
             val clip = cm.primaryClip ?: return
             val ex = clip.description?.extras
             if (ex != null && (ex.getBoolean("android.content.extra.IS_SENSITIVE") || ex.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE))) return
+            if (ignoreClip) { ignoreClip = false; return }
+            if (clip.getItemAt(0)?.uri != null && clip.getItemAt(0)?.text == null) return
             val txt = clip.getItemAt(0)?.coerceToText(this)?.toString() ?: return
             Clips.add(this, txt)
             kv?.hasClip = true
@@ -407,8 +463,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         super.onWindowShown()
         // the blur only sticks once the window really exists: apply again now and right after
         applyTheme()
-        kv?.post { applyTheme() }
-        kv?.postDelayed({ applyTheme() }, 250)
+        captureBehind()
     }
 
     override fun geminiApply(text: String, replace: Boolean, source: Int) {

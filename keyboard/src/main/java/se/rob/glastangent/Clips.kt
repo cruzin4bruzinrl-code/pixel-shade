@@ -7,7 +7,7 @@ import java.io.File
 
 /** Clipboard history: everything you copy, kept on the phone only. Pinned items never expire. */
 object Clips {
-    class Clip(val text: String, var time: Long, var pinned: Boolean)
+    class Clip(val text: String, var time: Long, var pinned: Boolean, val uri: String? = null)
 
     private var list: MutableList<Clip>? = null
     private fun file(c: Context) = File(c.filesDir, "clips.json")
@@ -17,7 +17,7 @@ object Clips {
         val out = ArrayList<Clip>()
         try {
             val a = JSONArray(file(c).readText())
-            for (i in 0 until a.length()) { val o = a.getJSONObject(i); out += Clip(o.getString("t"), o.getLong("d"), o.optBoolean("p")) }
+            for (i in 0 until a.length()) { val o = a.getJSONObject(i); out += Clip(o.getString("t"), o.getLong("d"), o.optBoolean("p"), o.optString("u").ifEmpty { null }) }
         } catch (_: Exception) { }
         list = out
         return out
@@ -25,12 +25,28 @@ object Clips {
 
     private fun save(c: Context) {
         val a = JSONArray()
-        load(c).forEach { a.put(JSONObject().put("t", it.text).put("d", it.time).put("p", it.pinned)) }
+        load(c).forEach { a.put(JSONObject().put("t", it.text).put("d", it.time).put("p", it.pinned).put("u", it.uri ?: "")) }
         val s = a.toString()
         Thread { try { file(c).writeText(s) } catch (_: Exception) { } }.start()
     }
 
-    fun all(c: Context): List<Clip> = load(c).sortedWith(compareByDescending<Clip> { it.pinned }.thenByDescending { it.time })
+    /** Copied text plus your screenshots, pinned first, newest first. */
+    fun all(c: Context): List<Clip> {
+        val own = load(c)
+        val pinnedUris = own.mapNotNull { it.uri }.toSet()
+        val shots = Shots.recent(c).filter { it.uri !in pinnedUris }
+        return (own + shots).sortedWith(compareByDescending<Clip> { it.pinned }.thenByDescending { it.time })
+    }
+
+    fun latestText(c: Context): Clip? = load(c).filter { it.uri == null }.maxByOrNull { it.time }
+
+    /** Pinning a screenshot keeps it in the history even if it is deleted from the gallery list. */
+    fun pinImage(c: Context, clip: Clip) {
+        val l = load(c)
+        val own = l.firstOrNull { it.uri == clip.uri }
+        if (own != null) own.pinned = !own.pinned else l += Clip("", clip.time, true, clip.uri)
+        save(c)
+    }
 
     fun add(c: Context, text: String) {
         val t = text.take(5000)
@@ -44,7 +60,10 @@ object Clips {
         save(c)
     }
 
-    fun remove(c: Context, clip: Clip) { load(c).remove(clip); save(c) }
+    fun remove(c: Context, clip: Clip) {
+        if (clip.uri != null) { Shots.hide(c, clip.uri); load(c).removeAll { it.uri == clip.uri }; save(c); return }
+        load(c).remove(clip); save(c)
+    }
     fun togglePin(c: Context, clip: Clip) { clip.pinned = !clip.pinned; save(c) }
     fun clearUnpinned(c: Context) { load(c).removeAll { !it.pinned }; save(c) }
     fun clearAll(c: Context) { load(c).clear(); save(c) }
