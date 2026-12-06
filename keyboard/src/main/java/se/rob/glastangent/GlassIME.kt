@@ -288,7 +288,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     override fun onEnter() {
         if (compose != null) { composeSend(); return }
         // chat translation: send the translated text
-        if (kv?.liveLang != null && !kv!!.livePreview.isBlank() && !kv!!.livePreview.startsWith("Hämtar")) {
+        if (kv?.liveLang != null && liveReady && !kv!!.livePreview.isBlank()) {
             liveApply(); kv?.postDelayed({ doEnter() }, 60); return
         }
         doEnter()
@@ -569,6 +569,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     // ---- live chat translation: on-device, updates as you type ----
     private val liveRun = Runnable { runLive() }
     private var liveSeq = 0
+    private var liveReady = false
     override fun liveTranslateToggle() {
         val v = kv ?: return
         if (v.liveLang == null) { v.liveLang = Prefs.chatLang(this); v.livePreview = ""; scheduleLive() }
@@ -585,15 +586,28 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         val txt = fieldText()?.trim().orEmpty()
         if (txt.isEmpty()) { v.livePreview = ""; return }
         val my = ++liveSeq
-        Local.fast(txt, lang) { out -> if (my == liveSeq) kv?.livePreview = out ?: "Hämtar språkpaket (bara första gången)…" }
+        Local.fast(txt, lang) { out, note ->
+            if (my != liveSeq || kv?.liveLang == null) return@fast
+            liveReady = out != null
+            kv?.liveIsNote = out == null
+            kv?.livePreview = out ?: note ?: ""
+        }
     }
     /** Replaces what you wrote with the translation. */
     override fun liveApply() {
         val v = kv ?: return
         val p = v.livePreview
-        if (p.isBlank() || p.startsWith("Hämtar")) return
+        if (p.isBlank() || !liveReady) return
         val ic = currentInputConnection ?: return
-        ic.beginBatchEdit(); ic.performContextMenuAction(android.R.id.selectAll); ic.commitText(p, 1); ic.endBatchEdit()
+        // replace exactly what is in the field (select-all is ignored by some chat apps)
+        val b = ic.getTextBeforeCursor(8000, 0)?.length ?: 0
+        val a = ic.getTextAfterCursor(8000, 0)?.length ?: 0
+        ic.beginBatchEdit()
+        ic.finishComposingText()
+        ic.deleteSurroundingText(b, a)
+        ic.commitText(p, 1)
+        ic.endBatchEdit()
+        liveSeq++; liveReady = false
         v.livePreview = ""
     }
 

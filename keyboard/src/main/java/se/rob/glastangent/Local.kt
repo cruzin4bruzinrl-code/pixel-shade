@@ -26,34 +26,40 @@ object Local {
 
     private var fastKey = ""
     private var fastTr: com.google.mlkit.nl.translate.Translator? = null
-    private var fastReady = false
-    private var srcCache: String? = null
+    private var fastState = 0          // 0 idle, 1 downloading, 2 ready, 3 failed
+    private var fastWaiting: (() -> Unit)? = null
 
     /**
-     * Instant translation while you type: one cached on-device translator, source language detected
-     * once and remembered. Calls back with null if the language pack is still downloading.
+     * Instant translation while you type. You write Swedish (the keyboard's language) unless the
+     * text is long enough to clearly be something else. One cached on-device translator; while its
+     * language pack downloads you get a note instead, and the newest text is translated as soon as it is ready.
      */
-    fun fast(text: String, lang: String, done: (String?) -> Unit) {
-        val target = codes[lang]?.let { TranslateLanguage.fromLanguageTag(it) } ?: return done(null)
+    fun fast(text: String, lang: String, done: (String?, String?) -> Unit) {
+        val target = codes[lang]?.let { TranslateLanguage.fromLanguageTag(it) } ?: return done(null, "Språket stöds inte")
         fun go(src: String) {
-            if (src == target) { done(text); return }
+            if (src == target) { done(text, null); return }
             val key = "$src>$target"
-            if (key != fastKey) {
-                fastTr?.close(); fastReady = false; fastKey = key
-                fastTr = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(target).build())
-                fastTr!!.downloadModelIfNeeded(DownloadConditions.Builder().build()).addOnSuccessListener { fastReady = true }
+            if (key != fastKey || fastState == 3) {
+                fastTr?.close(); fastKey = key; fastState = 1
+                val tr = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(target).build())
+                fastTr = tr
+                tr.downloadModelIfNeeded(DownloadConditions.Builder().build())
+                    .addOnSuccessListener { if (fastTr === tr) { fastState = 2; fastWaiting?.invoke(); fastWaiting = null } }
+                    .addOnFailureListener { if (fastTr === tr) { fastState = 3; fastWaiting = null; done(null, "Kunde inte hämta språkpaketet – kolla internet") } }
             }
-            val tr = fastTr ?: return done(null)
-            if (!fastReady) { tr.downloadModelIfNeeded().addOnSuccessListener { fastReady = true; tr.translate(text).addOnSuccessListener { done(it) } }; return }
-            tr.translate(text).addOnSuccessListener { done(it) }.addOnFailureListener { done(null) }
+            val tr = fastTr ?: return done(null, null)
+            when (fastState) {
+                2 -> tr.translate(text).addOnSuccessListener { done(it, null) }.addOnFailureListener { done(null, "Kunde inte översätta") }
+                1 -> { fastWaiting = { tr.translate(text).addOnSuccessListener { done(it, null) } }; done(null, "Hämtar språkpaket (bara första gången)…") }
+                else -> done(null, "Kunde inte hämta språkpaketet – kolla internet")
+            }
         }
-        val s0 = srcCache
-        if (s0 != null && text.length < 25) go(s0)
-        else LanguageIdentification.getClient().identifyLanguage(text).addOnCompleteListener { t ->
-            val code = t.result?.takeIf { t.isSuccessful && it != "und" }?.let { TranslateLanguage.fromLanguageTag(it) }
-            val src = code ?: s0 ?: TranslateLanguage.SWEDISH
-            srcCache = src
-            go(src)
+        val sv = TranslateLanguage.SWEDISH
+        if (text.length < 20) { go(if (target == sv) TranslateLanguage.ENGLISH else sv); return }
+        LanguageIdentification.getClient().identifyPossibleLanguages(text).addOnCompleteListener { t ->
+            val best = t.result?.firstOrNull()?.takeIf { t.isSuccessful && it.languageTag != "und" && it.confidence >= 0.7f }
+            val code = best?.languageTag?.let { TranslateLanguage.fromLanguageTag(it) }
+            go(code ?: if (target == sv) TranslateLanguage.ENGLISH else sv)
         }
     }
 
@@ -77,13 +83,22 @@ object Local {
         val ident = LanguageIdentification.getClient()
         val out = arrayOfNulls<String>(texts.size)
         val src = arrayOfNulls<String>(texts.size)
-        var left = texts.size
-        if (left == 0) return done(emptyList(), null)
-        texts.forEachIndexed { i, t ->
-            ident.identifyLanguage(t).addOnCompleteListener { task ->
-                val code = task.result?.takeIf { task.isSuccessful && it != "und" }
-                src[i] = code?.let { TranslateLanguage.fromLanguageTag(it) } ?: TranslateLanguage.ENGLISH
-                if (--left == 0) translateGroups(texts, src.map { it!! }, target, out, progress, done)
+        if (texts.isEmpty()) return done(emptyList(), null)
+        // the page's main language first; short or unclear bits (buttons, names) just follow it
+        ident.identifyLanguage(texts.joinToString(" ").take(2000)).addOnCompleteListener { pt ->
+            val page = pt.result?.takeIf { pt.isSuccessful && it != "und" }?.let { TranslateLanguage.fromLanguageTag(it) } ?: TranslateLanguage.ENGLISH
+            var left = texts.size
+            texts.forEachIndexed { i, t ->
+                if (t.length < 24) {
+                    src[i] = page
+                    if (--left == 0) translateGroups(texts, src.map { it!! }, target, out, progress, done)
+                    return@forEachIndexed
+                }
+                ident.identifyPossibleLanguages(t).addOnCompleteListener { task ->
+                    val best = task.result?.firstOrNull()?.takeIf { task.isSuccessful && it.languageTag != "und" && it.confidence >= 0.6f }
+                    src[i] = best?.languageTag?.let { TranslateLanguage.fromLanguageTag(it) } ?: page
+                    if (--left == 0) translateGroups(texts, src.map { it!! }, target, out, progress, done)
+                }
             }
         }
     }

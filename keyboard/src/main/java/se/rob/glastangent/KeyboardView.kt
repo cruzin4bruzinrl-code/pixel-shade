@@ -950,11 +950,12 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fill.color = (if (pressedSlot == "live:apply") t.pressed else t.mod).mul(ip)
         c.drawRoundRect(prev, prev.height() / 2, prev.height() / 2, fill)
         text.typeface = gsf; text.textSize = dp(14.5f)
-        val s = if (livePreview.isEmpty()) "Skriv på svenska – översättningen syns här" else livePreview
-        text.color = (if (livePreview.isEmpty()) t.hint else t.text).mul(ip * (0.4f + 0.6f * pp))
+        val s = if (livePreview.isEmpty()) (if (lang == "Svenska") "Skriv – översättningen syns här" else "Skriv på svenska – översättningen syns här") else livePreview
+        val dim = livePreview.isEmpty() || liveIsNote
+        text.color = (if (dim) t.hint else t.text).mul(ip * (0.4f + 0.6f * pp))
         var disp = s
         val avail = prev.width() - dp(24f)
-        if (livePreview.isNotEmpty()) while (disp.length > 1 && text.measureText(disp) > avail) disp = disp.substring(1)
+        if (livePreview.isNotEmpty() && !liveIsNote) while (disp.length > 1 && text.measureText(disp) > avail) disp = disp.substring(1)
         else disp = TextUtils.ellipsize(s, text, avail, TextUtils.TruncateAt.END).toString()
         c.drawText(disp, prev.left + dp(12f), prev.centerY() + dp(5f) + (1f - pp) * dp(4f), text)
         text.textAlign = Paint.Align.CENTER
@@ -1365,6 +1366,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     var livePreview = ""
         set(v) { if (field != v) { field = v; livePreviewAt = now(); invalidate() } }
     private var livePreviewAt = 0L
+    var liveIsNote = false
     var calChip: DateFind.Hit? = null
         set(v) { if (field?.label != v?.label) { field = v; calAt = now(); invalidate() } }
     private var calAt = 0L
