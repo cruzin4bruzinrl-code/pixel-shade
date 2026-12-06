@@ -54,6 +54,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         /** "reply" or "summary": read the screen and let Gemini work on it. */
         fun geminiScreenTask(kind: String) {}
         fun liveTranslateToggle() {}
+        fun refreshClips() {}
         fun liveApply() {}
         fun setChatLang(lang: String) {}
         fun addToCalendar(hit: DateFind.Hit) {}
@@ -1065,6 +1066,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             "set" -> icon(c, Ic.SETTINGS, cx, cy, 22f, col, false)
             "hand" -> icon(c, Ic.HAND, cx, cy, 22f, col, false)
             "kbd" -> icon(c, Ic.KEYBOARD, cx, cy, 22f, col, false)
+            "tr" -> icon(c, Ic.GLOBE, cx, cy, 22f, if (liveLang != null) t.accent.mul(a) else col, false)
             "hide" -> icon(c, Ic.HIDE, cx, cy, 22f, col, false)
         }
     }
@@ -1343,7 +1345,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     internal val clip = ClipPanel(this)
     internal val tools = ToolsPanel(this)
     private fun panelMode() = mode == Mode.GEMINI || mode == Mode.CLIP || mode == Mode.TOOLS
-    fun openClip() { clip.open(); mode = Mode.CLIP }
+    fun openClip() { l.refreshClips(); clip.open(); mode = Mode.CLIP }
+    fun clipChanged() { if (mode == Mode.CLIP) clip.refresh() }
     fun openTools() { tools.open(); mode = Mode.TOOLS }
     private var fadePanel: Mode? = null
     private var fadePanelAt = 0L
@@ -1836,6 +1839,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 "set" -> l.onSettings()
                 "hand" -> if (oneOn()) animOne(0f, sideP) else animOne(1f, Prefs.oneSide(context))
                 "kbd" -> l.onPickIme()
+                "tr" -> l.liveTranslateToggle()
                 "hide" -> playExit { l.onHide() }
             }
             return

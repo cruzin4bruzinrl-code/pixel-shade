@@ -33,8 +33,7 @@ class SettingsActivity : Activity() {
         super.onCreate(savedInstanceState)
         Pal.refresh(this)
         actionBar?.hide()
-        if (intent?.getBooleanExtra("askShots", false) == true && !Shots.allowed(this))
-            requestPermissions(arrayOf(android.Manifest.permission.READ_MEDIA_IMAGES), 77)
+        if (intent?.getBooleanExtra("askShots", false) == true && !Shots.allowed(this)) askShots()
         window.statusBarColor = bg; window.navigationBarColor = bg
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16f), dp(28f), dp(16f), dp(40f)) }
         setContentView(ScrollView(this).apply { setBackgroundColor(bg); addView(list) })
@@ -132,8 +131,8 @@ class SettingsActivity : Activity() {
         card("Urklipp och verktyg") { c ->
             c.addView(label("Allt du kopierar sparas som glaskort under urklippsikonen. Tryck för att klistra in, svep åt sidan för att ta bort, håll inne för att fästa. Lösenord och annat som markerats som känsligt sparas aldrig.\n\nHåll inne en ikon i verktygsraden för att ordna, lägga till eller ta bort verktyg.\n\nHåll inne eller dra på mellanslaget: tangentbordet blir en styrplatta och markören glider åt alla håll.", 14f, fg2))
             c.addView(switch("Spara urklippshistorik", Prefs.clipHistory(this)) { Prefs.setClipHistory(this, it) })
-            c.addView(button(if (Shots.allowed(this)) "✓ Skärmbilder visas i urklipp" else "Visa mina skärmbilder i urklipp") {
-                requestPermissions(arrayOf(android.Manifest.permission.READ_MEDIA_IMAGES), 77)
+            c.addView(button(if (Shots.allowed(this)) "✓ Skärmbilder visas i urklipp" else if (Shots.partial(this)) "Visa ALLA skärmbilder (nu bara utvalda)" else "Visa mina skärmbilder i urklipp") {
+                askShots()
             })
             c.addView(button("Rensa urklippshistorik") { Clips.clearAll(this); Toast.makeText(this, "Rensad", Toast.LENGTH_SHORT).show() })
         }
@@ -379,5 +378,18 @@ class SettingsActivity : Activity() {
         text = s; isChecked = on; textSize = 15f; setTextColor(fg)
         setPadding(0, dp(8f), 0, dp(8f))
         setOnCheckedChangeListener { _, v -> cb(v) }
+    }
+
+    /** Asks for all photos; if Android only offers "selected", open the app's permission page instead. */
+    private fun askShots() {
+        if (Shots.partial(this) || (shouldShowRequestPermissionRationale(android.Manifest.permission.READ_MEDIA_IMAGES).not() &&
+                getSharedPreferences("glas", MODE_PRIVATE).getBoolean("askedShots", false))) {
+            Toast.makeText(this, "Behörigheter → Foton och videor → Tillåt alla", Toast.LENGTH_LONG).show()
+            startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.fromParts("package", packageName, null)))
+        } else {
+            getSharedPreferences("glas", MODE_PRIVATE).edit().putBoolean("askedShots", true).apply()
+            requestPermissions(arrayOf(android.Manifest.permission.READ_MEDIA_IMAGES), 77)
+        }
     }
 }

@@ -397,7 +397,35 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         feedback()
     }
 
-    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        captureClip()
+        // copied while the keyboard is up: offer it in the top row right away
+        if (kv?.isShown == true) { offerRecent(); kv?.clipChanged() }
+    }
+
+    override fun refreshClips() { captureClip() }
+
+    // a new screenshot while the keyboard is open shows up in the top row at once
+    private val shotObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            kv?.removeCallbacks(shotCheck); kv?.postDelayed(shotCheck, 700)
+        }
+    }
+    private val shotCheck = Runnable { if (kv?.isShown == true) { offerRecent(); kv?.clipChanged() } }
+    private var shotWatching = false
+    private fun watchShots(on: Boolean) {
+        if (on == shotWatching) return
+        try {
+            if (on) contentResolver.registerContentObserver(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, shotObserver)
+            else contentResolver.unregisterContentObserver(shotObserver)
+            shotWatching = on
+        } catch (_: Exception) { }
+    }
+
+    override fun onWindowHidden() {
+        super.onWindowHidden()
+        watchShots(false)
+    }
 
     /** Saves what was just copied into the history (skips items marked sensitive, like passwords). */
     private fun captureClip() {
@@ -527,6 +555,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         // the blur only sticks once the window really exists: apply again now and right after
         applyTheme()
         captureBehind()
+        watchShots(true)
     }
 
     override fun geminiApply(text: String, replace: Boolean, source: Int) {
@@ -572,14 +601,19 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     private var liveReady = false
     override fun liveTranslateToggle() {
         val v = kv ?: return
-        if (v.liveLang == null) { v.liveLang = Prefs.chatLang(this); v.livePreview = ""; scheduleLive() }
+        if (v.liveLang == null) {
+            v.liveLang = Prefs.chatLang(this); v.livePreview = ""
+            Local.fast("hej", v.liveLang!!) { _, _ -> }   // start the language pack now, so typing is instant
+            scheduleLive()
+        }
         else { v.liveLang = null; v.livePreview = "" }
     }
     override fun setChatLang(lang: String) {
         Prefs.setChatLang(this, lang)
+        Local.fast("hej", lang) { _, _ -> }
         kv?.liveLang = lang; kv?.livePreview = ""; scheduleLive()
     }
-    private fun scheduleLive() { kv?.removeCallbacks(liveRun); kv?.postDelayed(liveRun, 110) }
+    private fun scheduleLive() { kv?.removeCallbacks(liveRun); kv?.postDelayed(liveRun, 60) }
     private fun runLive() {
         val v = kv ?: return
         val lang = v.liveLang ?: return

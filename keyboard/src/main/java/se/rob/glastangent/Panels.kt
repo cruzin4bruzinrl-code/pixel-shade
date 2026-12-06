@@ -14,8 +14,8 @@ import kotlin.math.sin
 
 /** Toolbar tools that can be ordered, added and removed. */
 object Tools {
-    val all = listOf("gem", "mood", "clip", "vol", "pal", "set", "hand", "kbd")
-    val names = mapOf("gem" to "Gemini", "mood" to "Emoji", "clip" to "Urklipp", "vol" to "Ljud", "pal" to "Tema",
+    val all = listOf("gem", "tr", "mood", "clip", "vol", "pal", "set", "hand", "kbd")
+    val names = mapOf("gem" to "Gemini", "tr" to "Översätt", "mood" to "Emoji", "clip" to "Urklipp", "vol" to "Ljud", "pal" to "Tema",
         "set" to "Inställningar", "hand" to "Enhand", "kbd" to "Byt tangentbord")
 }
 
@@ -61,6 +61,8 @@ internal class ClipPanel(private val v: KeyboardView) {
     }
 
     fun open() { openAt = now(); scroll = 0f; vel = 0f; reload(false) }
+    /** New copy or screenshot while the history is open: it slides in on top. */
+    fun refresh() { reload(true) }
 
     private fun reload(keepPositions: Boolean) {
         val old = cards.associateBy { it.clip }
@@ -126,12 +128,13 @@ internal class ClipPanel(private val v: KeyboardView) {
         contentH = max(colY[0], colY[1])
         cards.removeAll { it.outAt != 0L && prog(it.outAt, 340) >= 1f }
         c.save(); c.clipRect(a.left - dp(4f), a.top, a.right + dp(4f), a.bottom)
-        if (!Shots.allowed(v.context)) {   // one tap to let the history show your screenshots
+        if (!Shots.allowed(v.context)) {   // one tap to let the history show all your screenshots
             val br = RectF(a.left, a.top + dp(4f) - scroll, a.right, a.top + dp(48f) - scroll)
             headerHits += "perm" to br
             v.fill.color = t.accent.alpha(60); c.drawRoundRect(br, dp(22f), dp(22f), v.fill)
             v.text.typeface = v.gsfMed; v.text.textSize = dp(14f); v.text.color = t.text
-            c.drawText("Visa mina skärmbilder här – tryck för att tillåta", br.centerX(), br.centerY() + dp(5f), v.text)
+            c.drawText(if (Shots.partial(v.context)) "Visa alla skärmbilder – välj \"Tillåt alla\"" else "Visa mina skärmbilder här – tryck för att tillåta",
+                br.centerX(), br.centerY() + dp(5f), v.text)
         }
         if (cards.isEmpty()) {
             v.text.typeface = v.gsfMed; v.text.textSize = dp(16f); v.text.color = t.text
@@ -334,7 +337,8 @@ internal class ToolsPanel(private val v: KeyboardView) {
         val top = v.keysTop + dp(8f)
         v.text.textAlign = Paint.Align.LEFT
         v.text.typeface = v.gsf; v.text.textSize = dp(13.5f); v.text.color = t.hint
-        c.drawText("Dra för att flytta · tryck på minus för att ta bort · lägg till nedan", v.side + dp(8f), top + dp(14f), v.text)
+        c.drawText(android.text.TextUtils.ellipsize("Dra för att flytta · minus tar bort · plus lägger till", v.text,
+            v.width - 2 * v.side - dp(16f), android.text.TextUtils.TruncateAt.END).toString(), v.side + dp(8f), top + dp(14f), v.text)
         v.text.textAlign = Paint.Align.CENTER
         val avail = Tools.all.filter { it !in order }
         var x = v.side + dp(8f); var y = top + dp(30f)
@@ -350,6 +354,7 @@ internal class ToolsPanel(private val v: KeyboardView) {
             c.drawRoundRect(r, ch / 2, ch / 2, v.fill)
             if (t.glass == 2) v.liquidRim(c, r, ch / 2, false, p)
             v.toolIcon(c, id, r.left + dp(24f), r.centerY(), p)
+            v.text.typeface = v.gsfMed; v.text.textSize = dp(14f)
             v.text.color = t.text.alpha((255 * p).toInt())
             v.text.textAlign = Paint.Align.LEFT
             c.drawText(name, r.left + dp(44f), r.centerY() + dp(5f), v.text)

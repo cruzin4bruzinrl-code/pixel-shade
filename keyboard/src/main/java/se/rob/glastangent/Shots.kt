@@ -20,8 +20,11 @@ object Shots {
     private val loading = HashSet<String>()
     private val main = Handler(Looper.getMainLooper())
 
-    fun allowed(c: Context) = c.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+    /** Full access only: with "selected photos" Android hides every new screenshot from us. */
+    fun allowed(c: Context) = c.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+    fun partial(c: Context) = !allowed(c) &&
         c.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+    private fun canRead(c: Context) = allowed(c) || partial(c)
 
     private fun hidden(c: Context) = c.getSharedPreferences("glas", Context.MODE_PRIVATE).getStringSet("hiddenShots", emptySet())!!
     fun hide(c: Context, uri: String) {
@@ -30,7 +33,7 @@ object Shots {
     }
 
     fun recent(c: Context, limit: Int = 30): List<Clips.Clip> {
-        if (!allowed(c)) return emptyList()
+        if (!canRead(c)) return emptyList()
         val out = ArrayList<Clips.Clip>()
         val hid = hidden(c)
         try {
