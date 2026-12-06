@@ -358,10 +358,11 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         click(AudioManager.FX_KEYPRESS_SPACEBAR)
     }
 
-    override fun clipPaste(text: String) { currentInputConnection?.commitText(text, 1) }
+    override fun clipPaste(text: String) { currentInputConnection?.commitText(text, 1); recentUsed() }
 
     /** Pastes a screenshot: straight into the field if the app takes images, otherwise onto the clipboard. */
     override fun clipPasteImage(uri: String) {
+        recentUsed()
         val main = android.os.Handler(mainLooper)
         Thread {
             val share = Shots.shareable(this, uri)
@@ -389,17 +390,21 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     /** Offers what you just copied, or the screenshot you just took, when you tap into a field. */
     private fun offerRecent() {
         val v = kv ?: return
+        captureClip()   // read what is on the clipboard right now, even if it was copied while we were asleep
         val now = System.currentTimeMillis()
         val seen = lastOffered
-        val txt = Clips.latestText(this)?.takeIf { now - it.time < 180_000 && it.time > seen }
-        val shot = Shots.recent(this, 1).firstOrNull()?.takeIf { now - it.time < 180_000 && it.time > seen }
+        val txt = Clips.latestText(this)?.takeIf { now - it.time < 300_000 && it.time > seen }
+        val shot = Shots.recent(this, 1).firstOrNull()?.takeIf { now - it.time < 300_000 && it.time > seen }
         val pick = listOfNotNull(txt, shot).maxByOrNull { it.time }
-        v.recent = pick?.let { lastOffered = it.time; KeyboardView.Recent(if (it.uri == null) it.text else null, it.uri) }
-        // offered once, then it steps aside on its own
-        if (pick != null) { v.removeCallbacks(dropRecent); v.postDelayed(dropRecent, 15_000) }
+        offering = pick?.time ?: 0L
+        v.recent = pick?.let { KeyboardView.Recent(if (it.uri == null) it.text else null, it.uri) }
+        // shown each time you open the keyboard for a few minutes; once used, or after 20 s on screen, it steps aside
+        if (pick != null) { v.removeCallbacks(dropRecent); v.postDelayed(dropRecent, 20_000) }
     }
-    private val dropRecent = Runnable { kv?.recent = null
-    }
+    private var offering = 0L
+    private val dropRecent = Runnable { kv?.recent = null; if (offering > 0) lastOffered = offering }
+    /** The top-row suggestion was used: don't offer it again. */
+    fun recentUsed() { if (offering > 0) lastOffered = offering; offering = 0L }
 
     override fun onCursorV(steps: Int) {
         val code = if (steps < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN

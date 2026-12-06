@@ -312,7 +312,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private fun updateDropMatrix() {
         val s0 = 1f - 0.25f * dropP
         val st = (dropV * 0.05f).coerceIn(-0.08f, 0.08f)       // droplet stretch from the motion
-        val px = if (dropRight()) kbR else kbL
+        val px = width / 2f   // shrinks evenly toward the middle
         val py = keysTop + keysH
         dropM.reset(); dropM.setScale(s0 * (1f - st), s0 * (1f + st), px, py)
         dropM.invert(dropInv)
