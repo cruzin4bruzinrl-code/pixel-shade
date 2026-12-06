@@ -56,6 +56,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fun liveTranslateToggle() {}
         fun refreshClips() {}
         fun onSizeDrag(active: Boolean) {}
+        fun quickTranslate() {}
+        fun clipCopy(text: String) {}
+        fun fullScreenTranslate() {}
         fun liveApply() {}
         fun setChatLang(lang: String) {}
         fun addToCalendar(hit: DateFind.Hit) {}
@@ -154,7 +157,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private val gapScale get() = 0.55f + 0.95f * kbSize()
     private val gapX get() = dp(3f) * gapScale
     private val gapY get() = dp(4.5f) * gapScale
-    fun reloadSize() { sizeLive = -1f; requestLayout(); relayout() }
+    fun reloadSize() {
+        sizeLive = -1f
+        if (!dropDrag && !dropSim) { dropP = Prefs.dropLevel(context); dropTarget = dropP; dropStartH = dropP }
+        requestLayout(); relayout()
+    }
 
     // grab handle at the top of the keyboard: drag up = bigger and airier, down = smaller and tighter
     private var sizeDrag = false
@@ -162,7 +169,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private var size0 = 0f
     private var sizeAt = 0L
     private var lastSizeTick = 0
-    private fun sizeHandleHit(x: Float, y: Float) = y < dp(16f) && abs(x - width / 2f) < dp(56f) && !panelMode() && dropP < 0.01f
+    private fun sizeHandleHit(x: Float, y: Float) = false
     private fun sizeTouch(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -197,8 +204,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     }
 
     private fun drawSizeHandle(c: Canvas) {
-        if (panelMode() || dropP > 0.01f) return
-        val k = if (sizeDrag) 1f else 1f - ease(prog(sizeAt, 300))
+        if (panelMode()) return
+        val k = if (dropDrag) 1f else 1f - ease(prog(sizeAt, 300))
         if (k > 0f && !sizeDrag && k < 1f) animating = true
         val w = dp(36f) + dp(24f) * k; val hh = dp(4f) + dp(1.5f) * k
         fill.color = (if (k > 0.01f) lerpColor(t.hint.alpha(110), t.accent, k) else t.hint.alpha(110))
@@ -318,7 +325,10 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val k = 230f; val damp = 15f
         dropV += (-k * (dropP - dropTarget) - damp * dropV) * dt
         dropP += dropV * dt
-        if (abs(dropP - dropTarget) < 0.002f && abs(dropV) < 0.02f) { dropP = dropTarget; dropV = 0f; dropSim = false }
+        if (abs(dropP - dropTarget) < 0.002f && abs(dropV) < 0.02f) {
+            dropP = dropTarget; dropV = 0f; dropSim = false
+            if (dragWinH > 0) post { dragWinH = 0; dragStartH = 0; dropStartH = dropP; l.onSizeDrag(false); requestLayout() }
+        }
         animating = true
     }
 
@@ -335,7 +345,12 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     /** Keys stay at least ~78 % of their normal width in portrait (landscape allows a wider split). */
     private fun maxGap() = width * (if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) 0.4f else 0.22f)
 
-    private fun contentH() = stripH + keysH + arcRoom() + dp(6f) + navInset
+    private fun contentH() = cardH() + stripH + keysH + arcRoom() + dp(6f) + navInset
+    /** How much of the window top the shrunken (dropped) board leaves empty: we give it back to the app. */
+    private fun dropShift(p: Float) = (keysTop + keysH) * 0.25f * p.coerceIn(0f, 1f)
+    private fun fittedH() = contentH() - dropShift(if (dropDrag || dropSim) dropStartH else dropP)
+    private var dropStartH = 0f
+    private var dropRaw0 = 0f
     /** While the size handle is held the window stays at its tallest; the board is drawn at its live size at the bottom. */
     private var dragWinH = 0
     private var dragStartH = 0
@@ -344,7 +359,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = MeasureSpec.getSize(wSpec)
-        setMeasuredDimension(w, if (dragWinH > 0) dragWinH else contentH().toInt())
+        setMeasuredDimension(w, if (dragWinH > 0) dragWinH else fittedH().toInt())
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
@@ -646,9 +661,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (themeFrom != null) animating = true
         val exitP = if (exitAt != 0L) prog(exitAt, 200).let { it * it * (3f - 2f * it) } else 0f
         if (exitAt != 0L) animating = true
-        val off = if (dragWinH > 0) (height - contentH()).coerceAtLeast(0f) else 0f
+        val off = height - contentH()
         val offSave = c.save()
-        if (off > 0f) { animating = true; c.translate(0f, off) }
+        if (off != 0f) c.translate(0f, off)
         val rTop = if (dragWinH > 0) dp(26f) else topRadius()
         var topClip = -1
         if (rTop > 0f) {
@@ -682,6 +697,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (dropP > 0.001f || dropDrag) animating = true
 
         c.save()
+        val ch = cardH()
+        if (ch > 0f) { withAlpha(c, 1f - exitP) { drawTransCard(c, ch) }; c.translate(0f, ch) }
         if (exitP > 0f) { c.translate(0f, exitP * dp(44f)); c.scale(1f - 0.03f * exitP, 1f - 0.03f * exitP, width / 2f, height.toFloat()) }
         val dropped = dropP > 0.001f
         if (dropped) { updateDropMatrix(); c.concat(dropM) }
@@ -1456,6 +1473,126 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     fun geminiReplies(list: List<String>) = gem.replies(list)
     fun openGeminiLang() { gem.openChatLang(); mode = Mode.GEMINI }
 
+    // ---- Översätt: their latest messages, translated, in a card right above the keyboard ----
+    /** null = no card; empty = reading the chat. Pairs are (original, translated). */
+    var transItems: List<Pair<String, String>>? = null
+        set(v) { val was = field; field = v; if ((was == null) != (v == null)) { transAt = now(); requestLayout() } else if (v != null && was != null && was.isEmpty() && v.isNotEmpty()) { transAt = now(); requestLayout() }; invalidate() }
+    var transNote: String? = null
+        set(v) { field = v; requestLayout(); invalidate() }
+    var transFrom: String? = null
+    private var transAt = 0L
+    private var transPressed: String? = null
+    private val transHits = ArrayList<Pair<String, RectF>>()
+    private val cardText = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val cardLayouts = HashMap<String, StaticLayout>()
+
+    private fun cardLayout(s: String, size: Float, w: Int, lines: Int, tf: Typeface?): StaticLayout {
+        val k = "$s|$size|$w|$lines"
+        return cardLayouts.getOrPut(k) {
+            if (cardLayouts.size > 40) cardLayouts.clear()
+            cardText.textSize = dp(size); cardText.typeface = tf
+            StaticLayout.Builder.obtain(s, 0, s.length, cardText, w.coerceAtLeast(10)).setMaxLines(lines)
+                .setEllipsize(TextUtils.TruncateAt.END).build()
+        }
+    }
+
+    private fun cardContentH(): Float {
+        val items = transItems ?: return 0f
+        if (transNote != null) return dp(96f)
+        if (items.isEmpty()) return dp(74f)
+        val w = (width * 0.8f).toInt() - dp(28f).toInt()
+        var h = dp(40f)
+        for ((o, tr) in items) h += cardLayout(tr, 16f, w, 3, gsf).height + cardLayout(o, 12.5f, w, 1, gsf).height + dp(26f)
+        return min(h + dp(6f), dp(300f))
+    }
+
+    /** Card height, eased when it appears or changes. */
+    private fun cardH(): Float {
+        if (width == 0) return 0f
+        val target = cardContentH()
+        return target
+    }
+
+    private fun drawTransCard(c: Canvas, h: Float) {
+        val items = transItems ?: return
+        transHits.clear()
+        val p = ease(prog(transAt, 360)); if (p < 1f) animating = true
+        val L = side + dp(4f); val R = width - side - dp(4f)
+        // header: what is happening, and "Hela skärmen" for the big view
+        text.textAlign = Paint.Align.LEFT; text.typeface = gsfMed; text.textSize = dp(13f); text.color = t.hint
+        val head = when { transNote != null -> "Översätt"; items.isEmpty() -> "Läser chatten…"; else -> "${transFrom ?: "Deras språk"} → svenska" }
+        c.drawText(head, L + dp(6f), dp(25f), text)
+        if (transNote == null) {
+            text.textAlign = Paint.Align.RIGHT; text.color = t.accent
+            val full = "Hela skärmen"; val fw = text.measureText(full)
+            c.drawText(full, R - dp(6f), dp(25f), text)
+            transHits += "full" to RectF(R - fw - dp(16f), 0f, R, dp(40f))
+        }
+        text.textAlign = Paint.Align.CENTER
+        if (transNote != null) {
+            val w = (R - L - dp(12f)).toInt()
+            val sl = cardLayout(transNote!!, 14f, w, 3, gsf)
+            cardText.color = t.text
+            c.save(); c.translate(L + dp(6f), dp(36f)); sl.draw(c); c.restore()
+            return
+        }
+        if (items.isEmpty()) {
+            // soft shimmer while the chat is read
+            val sh = ((now() % 1400L) / 1400f)
+            for (k in 0 until 2) {
+                val y = dp(40f) + k * dp(18f)
+                val wBar = (R - L) * (if (k == 0) 0.7f else 0.45f)
+                fill.color = t.mod; c.drawRoundRect(L + dp(6f), y, L + dp(6f) + wBar, y + dp(10f), dp(5f), dp(5f), fill)
+                fill.color = t.text.alpha(30)
+                val sx = L + dp(6f) + (wBar + dp(60f)) * sh - dp(60f)
+                c.save(); c.clipRect(L + dp(6f), y, L + dp(6f) + wBar, y + dp(10f)); c.drawRect(sx, y, sx + dp(60f), y + dp(10f), fill); c.restore()
+            }
+            animating = true
+            return
+        }
+        // their messages, translated, popping in one by one (newest at the bottom, like the chat)
+        val w = (width * 0.8f).toInt() - dp(28f).toInt()
+        var y = dp(40f)
+        items.forEachIndexed { i, (o, tr) ->
+            val k = ((now() - transAt - i * 90).toFloat() / 380f).coerceIn(0f, 1f)
+            val sp = if (k <= 0f) 0f else { val c1 = 1.3f; val x = k - 1f; 1f + (c1 + 1f) * x * x * x + c1 * x * x }
+            if (k < 1f) animating = true
+            val sl = cardLayout(tr, 16f, w, 3, gsf); val so = cardLayout(o, 12.5f, w, 1, gsf)
+            var mw = 0f; for (li in 0 until sl.lineCount) mw = max(mw, sl.getLineWidth(li))
+            for (li in 0 until so.lineCount) mw = max(mw, so.getLineWidth(li))
+            val bh = sl.height + so.height + dp(18f)
+            val r = RectF(L, y, L + mw + dp(28f), y + bh)
+            if (r.bottom > h) return@forEachIndexed
+            c.save(); c.scale(sp, sp, r.left, r.bottom)
+            fill.color = if (transPressed == "m:$i") t.pressed else t.key
+            c.drawRoundRect(r, dp(18f), dp(18f), fill)
+            cardText.textSize = dp(16f); cardText.typeface = gsf; cardText.color = t.text
+            c.save(); c.translate(r.left + dp(14f), r.top + dp(8f)); sl.draw(c); c.restore()
+            cardText.textSize = dp(12.5f); cardText.color = t.hint
+            c.save(); c.translate(r.left + dp(14f), r.top + dp(10f) + sl.height); so.draw(c); c.restore()
+            c.restore()
+            transHits += "m:$i" to r
+            y += bh + dp(8f)
+        }
+    }
+
+    private fun cardTouch(e: MotionEvent, off: Float) {
+        val x = e.x; val y = e.y - off
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { transPressed = transHits.lastOrNull { it.second.contains(x, y) }?.first; invalidate() }
+            MotionEvent.ACTION_UP -> {
+                val p = transPressed; transPressed = null
+                if (p != null && transHits.any { it.first == p && it.second.contains(x, y) }) {
+                    l.feedback()
+                    if (p == "full") l.fullScreenTranslate()
+                    else if (p.startsWith("m:")) transItems?.getOrNull(p.substring(2).toInt())?.let { l.clipCopy(it.second) }
+                }
+                invalidate()
+            }
+            MotionEvent.ACTION_CANCEL -> { transPressed = null; invalidate() }
+        }
+    }
+
     /** Komponera: while set, the strip is a prompt field and typing goes into it. */
     var composeText: String? = null
         set(v) { field = v; stripAt = now(); invalidate() }
@@ -1595,6 +1732,19 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        val shift = height - contentH() + cardH()
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) cardTouching = e.y - (height - contentH()) < cardH()
+        if (cardTouching) { cardTouch(e, height - contentH()); return true }
+        if (shift != 0f) {
+            val ev = MotionEvent.obtain(e); ev.offsetLocation(0f, -shift)
+            val r = touchMapped(ev); ev.recycle(); return r
+        }
+        return touchMapped(e)
+    }
+
+    private var cardTouching = false
+
+    private fun touchMapped(e: MotionEvent): Boolean {
         if (!panelMode() && handleDrop(e)) return true
         if (dropP > 0.001f) {
             val ev = MotionEvent.obtain(e); ev.transform(dropInv)
@@ -1620,9 +1770,14 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             MotionEvent.ACTION_MOVE -> {
                 if (e.pointerCount > 1) return dropDrag
                 if (lifting || (stripTouch && !volDrag && abs(e.y - stripDownY) > dp(14f))) {
-                    if (!dropDrag) { dropDrag = true; pressedSlot = null; dropSim = false; stripDownY = e.y; dropStart = dropP }
+                    if (!dropDrag) {
+                        dropDrag = true; pressedSlot = null; dropSim = false; stripDownY = e.y; dropStart = dropP
+                        // window at full size while you drag (the app keeps its place), fitted again when you let go
+                        dragStartH = height; dropStartH = dropP; dragWinH = (contentH()).toInt(); dropRaw0 = e.rawY
+                        l.onSizeDrag(true); requestLayout()
+                    }
                     val t1 = now(); val dt = ((t1 - lastDragT) / 1000f).coerceAtLeast(0.001f)
-                    val np = (dropStart + (e.y - stripDownY) / dp(170f)).coerceIn(-0.05f, 1.1f)
+                    val np = (dropStart + (e.rawY - dropRaw0) / dp(170f)).coerceIn(-0.05f, 1.05f)
                     dropV = ((np - dropP) / dt).coerceIn(-12f, 12f)
                     dropP = np; lastDragY = e.y; lastDragT = t1
                     invalidate(); return true
@@ -1631,8 +1786,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 val was = dropDrag || lifting
-                if (dropDrag) animateDrop(if (dropP + dropV * 0.12f > 0.4f) 1f else 0f)
-                else if (lifting) animateDrop(0f)
+                // it stays exactly where you let go (a little push carries it a bit further)
+                if (dropDrag) { val tg = (dropP + dropV * 0.06f).coerceIn(0f, 1f).let { if (it < 0.06f) 0f else it }; animateDrop(tg); Prefs.setDropLevel(context, tg) }
+                else if (lifting) { animateDrop(0f); Prefs.setDropLevel(context, 0f) }
                 dropDrag = false; lifting = false; stripTouch = false
                 return was
             }
@@ -1920,7 +2076,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 "set" -> l.onSettings()
                 "hand" -> if (oneOn()) animOne(0f, sideP) else animOne(1f, Prefs.oneSide(context))
                 "kbd" -> l.onPickIme()
-                "tr" -> l.liveTranslateToggle()
+                "tr" -> l.quickTranslate()
                 "hide" -> playExit { l.onHide() }
             }
             return
@@ -2548,7 +2704,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
             id == "hback" && phase == Phase.CHOOSE -> setCat(null)
             id.startsWith("cat:") -> {
                 val cid = id.substring(4)
-                if (cid == "understand") { v.closeGemini(); l.geminiTranslateScreen(Prefs.lastLang(v.context)) }
+                if (cid == "understand") { v.closeGemini(); l.quickTranslate() }
                 else setCat(if (openCat == cid) null else cid)
             }
             id == "hback" -> { langForChat = false; langForScreen = false; go(if (phase == Phase.LANG) backTo else Phase.CHOOSE) }

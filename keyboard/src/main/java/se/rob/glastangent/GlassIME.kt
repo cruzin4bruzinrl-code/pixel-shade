@@ -641,8 +641,59 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     private val liveRun = Runnable { runLive() }
     private var liveSeq = 0
     private var liveReady = false
+    // ---- Översätt in one tap: read the chat, show their messages in Swedish, and translate what you write into their language ----
+    override fun quickTranslate() {
+        val v = kv ?: return
+        if (v.liveLang != null || v.transItems != null) { stopTranslate(); return }
+        v.transNote = null; v.transFrom = null; v.transItems = emptyList()
+        v.liveLang = Prefs.chatLang(this); v.livePreview = ""
+        if (!Backdrop.available()) {
+            v.transNote = "För att läsa chatten: slå på \"Glastangent – glasbakgrund\" under Tillgänglighet (en gång). Du kan ändå skriva – det översätts till ${Prefs.chatLang(this).lowercase()}."
+            return
+        }
+        val loc = IntArray(2); v.getLocationOnScreen(loc)
+        Backdrop.fullShot { bmp ->
+            if (kv?.transItems == null) return@fullShot
+            if (bmp == null) { kv?.transNote = "Kunde inte läsa skärmen just nu."; return@fullShot }
+            val cut = loc[1].coerceIn(1, bmp.height)
+            val top = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, cut)
+            val sb = (bmp.height * 0.09f).toInt()     // skip the status bar and the chat header
+            Local.read(top, sb) { found ->
+                val w = top.width
+                val all = found.orEmpty().filter { it.box.top > sb }.sortedBy { it.box.top }
+                // their bubbles sit on the left, yours on the right
+                val theirs = all.filter { it.box.left < w * 0.3f && it.box.right < w * 0.88f }.ifEmpty { all }.takeLast(3)
+                if (theirs.isEmpty()) { kv?.transNote = "Hittade ingen text i chatten."; return@read }
+                val texts = theirs.map { it.text }
+                Local.detect(texts.joinToString(" ")) { lang ->
+                    val their = lang ?: Prefs.chatLang(this)
+                    kv?.transFrom = lang?.let { it }
+                    Prefs.setChatLang(this, their)
+                    if (kv?.liveLang != null) { kv?.liveLang = their; Local.fast("hej", their) { _, _ -> }; scheduleLive() }
+                    Local.translate(texts, "Svenska", { }) { out, err ->
+                        if (kv?.transItems == null) return@translate
+                        if (out == null) kv?.transNote = err ?: "Kunde inte översätta."
+                        else kv?.transItems = texts.zip(out)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopTranslate() {
+        kv?.transItems = null; kv?.transNote = null
+        kv?.liveLang = null; kv?.livePreview = ""
+    }
+
+    override fun fullScreenTranslate() { stopTranslate(); geminiTranslateScreen("Svenska") }
+
+    override fun clipCopy(text: String) {
+        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("översättning", text))
+    }
+
     override fun liveTranslateToggle() {
         val v = kv ?: return
+        if (v.liveLang != null) { stopTranslate(); return }
         if (v.liveLang == null) {
             v.liveLang = Prefs.chatLang(this); v.livePreview = ""
             Local.fast("hej", v.liveLang!!) { _, _ -> }   // start the language pack now, so typing is instant

@@ -30,6 +30,9 @@ object Prefs {
     fun kbSize(c: Context): Float = sp(c).getFloat("kbSize", -1f).takeIf { it >= 0f }
         ?: floatArrayOf(0.18f, 0.45f, 0.73f)[height(c).coerceIn(0, 2)]
     fun setKbSize(c: Context, v: Float) = sp(c).edit().putFloat("kbSize", v).apply()
+    /** How far the board is pulled down (0 = full size, 1 = smallest, near your thumb). */
+    fun dropLevel(c: Context) = sp(c).getFloat("dropLevel", 0f)
+    fun setDropLevel(c: Context, v: Float) = sp(c).edit().putFloat("dropLevel", v).apply()
     /** Split keyboard gap as a fraction of the width (0 = whole). */
     fun split(c: Context) = sp(c).getFloat("split", 0f)
     fun setSplit(c: Context, v: Float) = sp(c).edit().putFloat("split", v).apply()
@@ -41,8 +44,16 @@ object Prefs {
     fun offL(c: Context) = sp(c).getFloat("offL", 0f)
     fun offR(c: Context) = sp(c).getFloat("offR", 0f)
     fun setHandOffsets(c: Context, l: Float, r: Float) = sp(c).edit().putFloat("offL", l).putFloat("offR", r).apply()
-    fun tools(c: Context): List<String> = sp(c).getString("tools", null)?.split(',')?.filter { it in Tools.all }
-        ?: listOf("gem", "mood", "clip", "vol", "pal", "set")
+    fun tools(c: Context): List<String> {
+        val saved = sp(c).getString("tools", null)?.split(',')?.filter { it in Tools.all }
+            ?: return listOf("gem", "tr", "mood", "clip", "vol", "pal", "set")
+        // the translate button is new: put it next to Gemini once
+        if (!sp(c).getBoolean("trAdded", false)) {
+            sp(c).edit().putBoolean("trAdded", true).apply()
+            if ("tr" !in saved) { val l = saved.toMutableList(); l.add((l.indexOf("gem") + 1).coerceAtLeast(0), "tr"); setTools(c, l); return l }
+        }
+        return saved
+    }
     fun setTools(c: Context, v: List<String>) = sp(c).edit().putString("tools", v.joinToString(",")).apply()
     fun clipHistory(c: Context) = b(c, "clipHistory", true)
     fun setClipHistory(c: Context, v: Boolean) = setB(c, "clipHistory", v)
