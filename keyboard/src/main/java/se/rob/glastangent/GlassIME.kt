@@ -362,16 +362,23 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     }
 
     private var ignoreClip = false
-    private var lastOffered = 0L
+    private var lastOffered: Long
+        get() = getSharedPreferences("glas", MODE_PRIVATE).getLong("lastOffered", 0L)
+        set(v) { getSharedPreferences("glas", MODE_PRIVATE).edit().putLong("lastOffered", v).apply() }
 
     /** Offers what you just copied, or the screenshot you just took, when you tap into a field. */
     private fun offerRecent() {
         val v = kv ?: return
         val now = System.currentTimeMillis()
-        val txt = Clips.latestText(this)?.takeIf { now - it.time < 180_000 && it.time > lastOffered }
-        val shot = Shots.recent(this, 1).firstOrNull()?.takeIf { now - it.time < 180_000 && it.time > lastOffered }
+        val seen = lastOffered
+        val txt = Clips.latestText(this)?.takeIf { now - it.time < 180_000 && it.time > seen }
+        val shot = Shots.recent(this, 1).firstOrNull()?.takeIf { now - it.time < 180_000 && it.time > seen }
         val pick = listOfNotNull(txt, shot).maxByOrNull { it.time }
         v.recent = pick?.let { lastOffered = it.time; KeyboardView.Recent(if (it.uri == null) it.text else null, it.uri) }
+        // offered once, then it steps aside on its own
+        if (pick != null) { v.removeCallbacks(dropRecent); v.postDelayed(dropRecent, 15_000) }
+    }
+    private val dropRecent = Runnable { kv?.recent = null
     }
 
     override fun onCursorV(steps: Int) {
@@ -393,7 +400,14 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
             if (ignoreClip) { ignoreClip = false; return }
             if (clip.getItemAt(0)?.uri != null && clip.getItemAt(0)?.text == null) return
             val txt = clip.getItemAt(0)?.coerceToText(this)?.toString() ?: return
-            Clips.add(this, txt)
+            // the clipboard is re-read every time a field opens: only count it as new when it really was copied again
+            val stamp = clip.description?.timestamp ?: 0L
+            val copiedAt = if (stamp > 0) System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - stamp) else 0L
+            val sp = getSharedPreferences("glas", MODE_PRIVATE)
+            val key = "$stamp|${txt.hashCode()}"
+            if (sp.getString("lastClipKey", "") == key) return
+            sp.edit().putString("lastClipKey", key).apply()
+            Clips.add(this, txt, if (copiedAt > 0) copiedAt else System.currentTimeMillis())
             kv?.hasClip = true
         } catch (_: Exception) { }
     }

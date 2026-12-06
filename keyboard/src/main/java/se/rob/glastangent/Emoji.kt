@@ -40,6 +40,7 @@ object Emoji {
 }
 
 object Ic {
+    const val BACK = "\uE5C4"
     const val BACKSPACE = ""
     const val RETURN = ""
     const val SHIFT = ""

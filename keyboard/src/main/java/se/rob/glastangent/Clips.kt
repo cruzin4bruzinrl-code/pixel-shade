@@ -48,12 +48,20 @@ object Clips {
         save(c)
     }
 
-    fun add(c: Context, text: String) {
+    /** Keys, tokens and passwords: one long "word" mixing letters and digits. Shown masked. */
+    fun looksSecret(s: String): Boolean {
+        val t = s.trim()
+        if (t.length < 16 || t.any { it.isWhitespace() }) return false
+        if (t.startsWith("http")) return false
+        return t.any { it.isDigit() } && t.any { it.isLetter() } && t.count { it.isUpperCase() } >= 2
+    }
+
+    fun add(c: Context, text: String, time: Long = System.currentTimeMillis()) {
         val t = text.take(5000)
         if (t.isBlank()) return
         val l = load(c)
         val old = l.firstOrNull { it.text == t }
-        if (old != null) old.time = System.currentTimeMillis() else l += Clip(t, System.currentTimeMillis(), false)
+        if (old != null) { if (time > old.time) old.time = time } else l += Clip(t, time, false)
         // keep the 60 newest unpinned
         val unpinned = l.filter { !it.pinned }.sortedByDescending { it.time }
         if (unpinned.size > 60) l.removeAll(unpinned.drop(60).toSet())

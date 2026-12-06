@@ -982,7 +982,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (rc != null && mode != Mode.EMOJI) {
             val ip = ease(prog(recentAt, 320))
             if (ip < 1f) animating = true
-            val label = rc.text?.replace('\n', ' ')?.trim() ?: "Skärmbild"
+            val label = rc.text?.replace('\n', ' ')?.trim()?.let { if (Clips.looksSecret(it)) "••••••••" else it } ?: "Skärmbild"
             text.typeface = gsfMed; text.textSize = dp(14f)
             val maxW = (hide.left - startX) * 0.62f
             val cw = min(maxW, text.measureText(label) + dp(if (rc.uri != null) 58f else 50f))
@@ -1849,7 +1849,12 @@ internal class GeminiPanel(private val v: KeyboardView) {
         openAt = now(); go(Phase.CHOOSE)
     }
 
-    private fun go(p: Phase) { phase = p; phaseAt = now(); scroll = 0f; v.invalidate() }
+    private var backTo = Phase.CHOOSE
+    private fun go(p: Phase) {
+        if (p == Phase.LANG) backTo = if (phase == Phase.FIX || phase == Phase.RESULT) phase else Phase.CHOOSE
+        phase = p; phaseAt = now(); scroll = 0f; v.invalidate()
+    }
+    private val canBack get() = phase != Phase.CHOOSE && phase != Phase.SCAN
 
     fun composeRun(prompt: String) {
         sources = listOf("Beskrivning" to prompt); src = 0; result = ""; error = ""; scroll = 0f
@@ -1868,7 +1873,16 @@ internal class GeminiPanel(private val v: KeyboardView) {
     fun drawHeader(c: Canvas, t: KbTheme) {
         val h = v.stripH
         val spin = if (phase == Phase.LOADING || phase == Phase.SCAN) (now() % 2400) / 2400f * 360f else 0f
-        v.sparkle(c, v.side + dp(26f), h / 2, dp(22f), spin)
+        // back arrow slides in where the sparkle sits whenever there is somewhere to go back to
+        val bp = if (canBack) ease(prog(phaseAt, 260)) else 0f
+        if (bp < 1f && canBack) v.requestFrame()
+        val back = RectF(v.side + dp(2f), 0f, v.side + dp(50f), h)
+        hits.removeAll { it.first == "hback" }
+        if (canBack) {
+            hits += "hback" to back
+            if (pressed == "hback") { v.fill.color = t.pressed; c.drawCircle(back.centerX(), back.centerY(), dp(19f), v.fill) }
+            v.icon(c, Ic.BACK, back.centerX() - (1f - bp) * dp(8f), h / 2, 22f, t.text.alpha((255 * bp).toInt()), false)
+        } else v.sparkle(c, v.side + dp(26f), h / 2, dp(22f), spin)
         v.text.textAlign = Paint.Align.LEFT
         v.text.typeface = v.gsfMed; v.text.textSize = dp(17f); v.text.color = t.text
         val title = when (phase) {
@@ -1897,7 +1911,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
     }
 
     fun draw(c: Canvas, t: KbTheme, alpha: Float) {
-        hits.removeAll { it.first != "close" }
+        hits.removeAll { it.first != "close" && it.first != "hback" && it.first != "title" }
         val a = area
         val openP = ease(prog(openAt, 450))
         glow(c, a, openP * alpha)
@@ -2345,6 +2359,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
             id == "tile:ask" -> { v.closeGemini(); l.geminiScreen() }
             id.startsWith("rep:") -> { val i = id.substring(4).toInt(); replyList.getOrNull(i)?.let { l.clipPaste(it) }; v.closeGemini() }
             id == "a:back" -> go(Phase.CHOOSE)
+            id == "hback" -> { langForChat = false; langForScreen = false; go(if (phase == Phase.LANG) backTo else Phase.CHOOSE) }
             id == "a:compose" -> { v.closeGemini(); l.composeStart() }
             id == "a:tr" -> { if (sources.getOrNull(src)?.second.isNullOrBlank()) return; langForScreen = false; go(Phase.LANG) }
             id.startsWith("l:") -> {
