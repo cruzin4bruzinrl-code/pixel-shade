@@ -366,28 +366,101 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     fun playExit(then: () -> Unit) { exitAt = now(); invalidate(); postDelayed({ then(); exitAt = 0L }, 170) }
 
     // ---- emoji page --------------------------------------------------------------------------
-    private var emojiCat = 1
-    private val emojiCells = ArrayList<Pair<String, RectF>>()
+    // Emoji: one long scrolling sheet of every emoji, sections with headers, tabs that glide to a section
+    private var emojiCat = 0
     private val emojiTabs = ArrayList<Pair<Int, RectF>>()
-    private fun emojiList(i: Int) = if (i == 0) Prefs.recents(context) else Emoji.cats[i - 1].list
+    private var emSections: List<Emoji.Section> = emptyList()
+    private val emStart = ArrayList<Float>()
+    private var emCols = 8
+    private var emCell = 0f
+    private var emCellH = 0f
+    private val emArea = RectF()
+    private var emContentH = 0f
+    private var emScroll = 0f
+    private var emVel = 0f
+    private var emTarget = Float.NaN
+    private var emLast = 0L
+    private var emDownX = 0f; private var emDownY = 0f; private var emLastY = 0f; private var emLastT = 0L
+    private var emScrolling = false
+    private var emActive = false
+    private var emTabX = Float.NaN
+    private val emHeader get() = dp(30f)
+
     private fun layoutEmoji(out: ArrayList<KR>) {
-        emojiCells.clear(); emojiTabs.clear()
+        emojiTabs.clear()
         val bottomH = rowH
-        val gridTop = keysTop; val gridH = keysH - bottomH
-        val cols = 8; val rowsN = 4
-        val cw = (kbW() - 2 * side) / cols; val ch = gridH / rowsN
-        emojiList(emojiCat).take(cols * rowsN).forEachIndexed { i, e ->
-            val c = i % cols; val r = i / cols
-            emojiCells += e to RectF(kbL + side + c * cw, gridTop + r * ch, kbL + side + (c + 1) * cw, gridTop + (r + 1) * ch)
+        emArea.set(kbL + side, keysTop, kbR - side, keysTop + keysH - bottomH)
+        val recents = Prefs.recents(context)
+        emSections = listOf(Emoji.Section("Senaste", Ic.RECENT, recents)) + Emoji.sections(context)
+        emCols = 8
+        emCell = emArea.width() / emCols
+        emCellH = min(emCell * 0.95f, emArea.height() / 3.6f)
+        emStart.clear()
+        var y = 0f
+        for (sec in emSections) {
+            emStart += y
+            val rows = if (sec.list.isEmpty()) 1 else (sec.list.size + emCols - 1) / emCols
+            y += emHeader + rows * emCellH
         }
-        val unit = (kbW() - 2 * side) / 11f
+        emContentH = y
+        // bottom: ABC (1.5) · 10 sections · ⌫ (1.5) = 13 units
+        val unit = (kbW() - 2 * side) / 13f
         val top = keysTop + keysH - bottomH
         out += KR(Key("ABC", T.ABC, 1.5f), RectF(kbL + side, top, kbL + side + 1.5f * unit, top + bottomH), 3)
-        for (i in 0..Emoji.cats.size) {
+        for (i in emSections.indices) {
             val x = kbL + side + (1.5f + i) * unit
             emojiTabs += i to RectF(x, top, x + unit, top + bottomH)
         }
         out += KR(Key("", T.DEL, 1.5f), RectF(kbR - side - 1.5f * unit, top, kbR - side, top + bottomH), 3)
+    }
+
+    private fun emojiAt(x: Float, y: Float): String? {
+        if (!emArea.contains(x, y)) return null
+        val cy = y - emArea.top + emScroll
+        val si = emStart.indexOfLast { it <= cy }.coerceAtLeast(0)
+        val ly = cy - emStart[si] - emHeader
+        if (ly < 0) return null
+        val row = (ly / emCellH).toInt(); val col = ((x - emArea.left) / emCell).toInt().coerceIn(0, emCols - 1)
+        return emSections[si].list.getOrNull(row * emCols + col)
+    }
+
+    private fun scrollToSection(i: Int) { emTarget = emStart.getOrElse(i) { 0f }.coerceAtMost(max(0f, emContentH - emArea.height())); emVel = 0f; invalidate() }
+
+    /** Handles touches on the emoji sheet and its tabs. Returns true if consumed. */
+    private fun emojiTouch(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                emojiTabs.firstOrNull { it.second.contains(e.x, e.y) }?.let { scrollToSection(it.first); l.feedback(); l.sound(Sounds.KEY); return true }
+                if (!emArea.contains(e.x, e.y)) return false
+                emActive = true; emScrolling = false; emVel = 0f; emTarget = Float.NaN
+                emDownX = e.x; emDownY = e.y; emLastY = e.y; emLastT = now()
+                pressedEmoji = emojiAt(e.x, e.y)
+                if (pressedEmoji != null) { l.feedback(); l.sound(Sounds.KEY) }
+                invalidate(); return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!emActive) return false
+                if (!emScrolling && abs(e.y - emDownY) > dp(8f)) { emScrolling = true; pressedEmoji = null }
+                if (emScrolling) {
+                    val t1 = now(); val inst = (e.y - emLastY) / max(1L, t1 - emLastT).toFloat()
+                    emVel = emVel * 0.5f + inst * 0.5f
+                    val maxS = max(0f, emContentH - emArea.height())
+                    val over = emScroll < 0f || emScroll > maxS
+                    emScroll -= (e.y - emLastY) * (if (over) 0.4f else 1f)
+                    emLastY = e.y; emLastT = t1
+                }
+                invalidate(); return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!emActive) return false
+                emActive = false
+                val em = pressedEmoji; pressedEmoji = null
+                if (!emScrolling) { emVel = 0f; if (em != null && e.actionMasked == MotionEvent.ACTION_UP) l.onEmoji(em) }
+                emScrolling = false
+                invalidate(); return true
+            }
+        }
+        return emActive
     }
 
     // ---- press animation state ---------------------------------------------------------------
@@ -934,27 +1007,63 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     private var pressedEmoji: String? = null
     private fun drawEmoji(c: Canvas) {
-        emojiPaint.textSize = dp(27f)
-        val mp = ease(prog(modeAt, 260))
+        // time-based physics: fling, glide to a tapped section, elastic ends
+        val t1 = now(); val dt = (if (emLast == 0L) 16L else t1 - emLast).coerceIn(1L, 40L).toFloat(); emLast = t1
+        val maxS = max(0f, emContentH - emArea.height())
+        if (!emActive) {
+            if (!emTarget.isNaN()) {
+                emScroll += (emTarget - emScroll) * (1f - kotlin.math.exp(-dt / 70f))
+                if (abs(emTarget - emScroll) < 0.5f) { emScroll = emTarget; emTarget = Float.NaN }
+                animating = true
+            } else if (abs(emVel) > 0.01f) { emScroll -= emVel * dt; emVel *= kotlin.math.exp(-dt / 330f); animating = true }
+            if (emScroll < 0f) { emScroll += (0f - emScroll) * (1f - kotlin.math.exp(-dt / 80f)); emVel *= 0.6f; animating = true }
+            if (emScroll > maxS) { emScroll += (maxS - emScroll) * (1f - kotlin.math.exp(-dt / 80f)); emVel *= 0.6f; animating = true }
+        }
+        val mp = ease(prog(modeAt, 300))
         if (mp < 1f) animating = true
-        emojiCells.forEachIndexed { i, (e, r) ->
-            val ip = ((mp * 1.6f) - (i % 8) * 0.05f - (i / 8) * 0.08f).coerceIn(0f, 1f)
-            if (pressedEmoji == e) { fill.color = t.pressed; c.drawCircle(r.centerX(), r.centerY(), min(r.width(), r.height()) / 2 - dp(2f), fill) }
-            emojiPaint.alpha = (255 * ip).toInt()
-            c.save(); val s = 0.7f + 0.3f * ip; c.scale(s, s, r.centerX(), r.centerY())
-            c.drawText(e, r.centerX(), r.centerY() + dp(9.5f), emojiPaint)
-            c.restore()
+        emojiPaint.textSize = min(emCellH * 0.64f, dp(29f))
+        c.save(); c.clipRect(emArea)
+        val top = emArea.top - emScroll
+        for ((si, sec) in emSections.withIndex()) {
+            val sy = top + emStart[si]
+            val rows = if (sec.list.isEmpty()) 1 else (sec.list.size + emCols - 1) / emCols
+            val ey = sy + emHeader + rows * emCellH
+            if (ey < emArea.top || sy > emArea.bottom) continue
+            text.textAlign = Paint.Align.LEFT; text.typeface = gsfMed; text.textSize = dp(13f); text.color = t.hint
+            c.drawText(sec.name, emArea.left + dp(6f), sy + dp(20f), text)
+            text.textAlign = Paint.Align.CENTER
+            if (sec.list.isEmpty()) {
+                text.typeface = gsf; text.textSize = dp(13f); text.color = t.hint
+                c.drawText("Emojier du använder hamnar här", emArea.centerX(), sy + emHeader + emCellH * 0.6f, text)
+                continue
+            }
+            val r0 = ((emArea.top - sy - emHeader) / emCellH).toInt().coerceAtLeast(0)
+            val r1 = ((emArea.bottom - sy - emHeader) / emCellH).toInt().coerceAtMost(rows - 1)
+            for (row in r0..r1) for (col in 0 until emCols) {
+                val e = sec.list.getOrNull(row * emCols + col) ?: break
+                val cx = emArea.left + (col + 0.5f) * emCell; val cy = sy + emHeader + (row + 0.5f) * emCellH
+                if (pressedEmoji == e) { fill.color = t.pressed; c.drawCircle(cx, cy, min(emCell, emCellH) / 2 - dp(2f), fill) }
+                val ip = if (mp >= 1f) 1f else ((mp * 1.8f) - col * 0.05f - row * 0.06f).coerceIn(0f, 1f)
+                emojiPaint.alpha = (255 * ip).toInt()
+                if (ip < 1f) { c.save(); val s = 0.7f + 0.3f * ip; c.scale(s, s, cx, cy) }
+                c.drawText(e, cx, cy + emojiPaint.textSize * 0.36f, emojiPaint)
+                if (ip < 1f) c.restore()
+            }
         }
         emojiPaint.alpha = 255
-        if (emojiCells.isEmpty()) {
-            text.typeface = gsf; text.textSize = dp(14f); text.color = t.hint
-            c.drawText("Inga senaste emojier än", width / 2f, keysTop + (keysH - rowH) / 2, text)
+        c.restore()
+        // tabs with a gliding highlight on the section in view
+        val cur = emStart.indexOfLast { it <= emScroll + dp(4f) }.coerceAtLeast(0)
+        emojiCat = cur
+        emojiTabs.getOrNull(cur)?.second?.let { tr ->
+            val tx = tr.centerX()
+            emTabX = if (emTabX.isNaN()) tx else emTabX + (tx - emTabX) * (1f - kotlin.math.exp(-dt / 60f))
+            if (abs(tx - emTabX) > 0.5f) animating = true
+            val hw = min(tr.width(), dp(40f)) / 2; val hh = (tr.height() - 2 * gapY) / 2
+            fill.color = t.mod; c.drawRoundRect(emTabX - hw, tr.centerY() - hh, emTabX + hw, tr.centerY() + hh, hh, hh, fill)
         }
         for ((i, r) in emojiTabs) {
-            val tr = RectF(r).apply { inset(gapX, gapY) }
-            if (i == emojiCat) { fill.color = t.mod; c.drawRoundRect(tr, tr.height() / 2, tr.height() / 2, fill) }
-            icon(c, if (i == 0) Ic.RECENT else Emoji.cats[i - 1].icon, r.centerX(), r.centerY(), 21f,
-                if (i == emojiCat) t.modText else t.hint, i == emojiCat)
+            icon(c, emSections[i].icon, r.centerX(), r.centerY(), 20f, if (i == cur) t.modText else t.hint, i == cur)
         }
     }
 
@@ -1231,6 +1340,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (mode == Mode.GEMINI) { gem.touch(e); return true }
         if (mode == Mode.CLIP) { clip.touch(e); return true }
         if (mode == Mode.TOOLS) { tools.touch(e); return true }
+        if (mode == Mode.EMOJI && (emActive || e.actionMasked == MotionEvent.ACTION_DOWN) && emojiTouch(e)) return true
         if ((resizing || pressedSide != null || e.actionMasked == MotionEvent.ACTION_DOWN) && sideTouch(e)) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1246,10 +1356,6 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                     if (pressedSlot != null) { l.feedback(); l.sound(Sounds.KEY); invalidate() }
                     if (pressedSlot?.startsWith("t:") == true || (pressedSlot == null && suggestions.isEmpty() && !soundPanel)) postDelayed(toolsLong, 520)
                     return true
-                }
-                if (mode == Mode.EMOJI) {
-                    emojiCells.firstOrNull { it.second.contains(x, y) }?.let { pressedEmoji = it.first; l.feedback(); l.sound(Sounds.KEY); invalidate(); return true }
-                    emojiTabs.firstOrNull { it.second.contains(x, y) }?.let { emojiCat = it.first; l.feedback(); modeAt = now(); relayout(); return true }
                 }
                 val kr = hit(x, y)
                 // an earlier finger keeps its key (committed on its own release), but loses long-press
@@ -1318,7 +1424,6 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                     if (ptrs.isEmpty() || e.actionMasked == MotionEvent.ACTION_UP) endSplit()
                     return true
                 }
-                pressedEmoji?.let { em -> pressedEmoji = null; l.onEmoji(em); invalidate(); return true }
                 removeCallbacks(toolsLong)
                 if (mode == Mode.TOOLS) return true
                 pressedSlot?.let { s -> pressedSlot = null; invalidate(); stripTap(s); return true }
@@ -1472,7 +1577,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         }
     }
 
-    private fun openEmoji() { emojiCat = if (Prefs.recents(context).isEmpty()) 1 else 0; mode = Mode.EMOJI; l.onModeChanged() }
+    private fun openEmoji() {
+        emScroll = 0f; emVel = 0f; emTarget = Float.NaN; emTabX = Float.NaN
+        mode = Mode.EMOJI; l.onModeChanged()
+        if (Prefs.recents(context).isEmpty()) post { scrollToSection(1); emScroll = emTarget.takeIf { !it.isNaN() } ?: 0f; emTarget = Float.NaN }
+    }
 
     private fun stripTap(s: String) {
         if (s.startsWith("s:")) { l.onSuggestion(s.substring(2)); return }
