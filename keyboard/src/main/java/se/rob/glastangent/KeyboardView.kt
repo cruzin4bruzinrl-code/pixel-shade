@@ -513,6 +513,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     // ---- the real screen behind the keyboard (via the optional backdrop service) ----
     private var bdFrost: Bitmap? = null
     private var bdVersion = -1
+    private var bdLocX = Int.MIN_VALUE
+    private var bdLocY = Int.MIN_VALUE
     private val bdPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
         colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.35f) })   // frost lifts colours a bit, like One UI
     }
@@ -527,7 +529,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val src = Rect((loc[0] * sx).toInt(), (loc[1] * sy).toInt(), ((loc[0] + width) * sx).toInt(), ((loc[1] + height) * sy).toInt())
         c.drawBitmap(big, src, RectF(0f, 0f, width.toFloat(), height.toFloat()), bdPaint)
         bdFrost = frost
-        if (bdVersion != Backdrop.version || true) {
+        if (bdVersion != Backdrop.version || bdLocX != loc[0] || bdLocY != loc[1] || GlassFx.backdrop == null) {
+            bdLocX = loc[0]; bdLocY = loc[1]
             // liquid keys refract the lightly blurred screen: map view coordinates to the bitmap
             val csx = clear.width / Backdrop.screenW.toFloat(); val csy = clear.height / Backdrop.screenH.toFloat()
             val sh = BitmapShader(clear, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
@@ -696,6 +699,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     /** Liquid glass: a faint light band along the top edge of the whole sheet, like the lip of a lens. */
     private fun liquidSheet(c: Canvas) {
+        // the sheet sits a touch deeper than the keys, so the lenses lift off it
+        if (bdFrost != null) { fill.color = Color.BLACK.alpha(if (t.dark) 60 else 14); c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill) }
         fill.shader = LinearGradient(0f, 0f, 0f, dp(24f), Color.WHITE.alpha(if (t.dark) 40 else 90), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, width.toFloat(), dp(24f), fill)
         fill.shader = null
@@ -728,13 +733,13 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val rad = min(dp(t.radiusDp), r.height() / 2)
         if (kr.depth > 0f) c.translate(0f, 0f)
         if (t.glass == 2 && k.t != T.ENTER && GlassFx.error == null) {
-            fill.color = Color.BLACK.alpha(if (t.dark) 40 else 20).mul(alpha)
-            c.drawRoundRect(r.left, r.top + dp(1.5f), r.right, r.bottom + dp(1.5f), rad, rad, fill)
+            fill.color = Color.BLACK.alpha(if (t.dark) 70 else 34).mul(alpha)
+            c.drawRoundRect(r.left + dp(0.5f), r.top + dp(2f), r.right - dp(0.5f), r.bottom + dp(2.5f), rad, rad, fill)
             if (!GlassFx.drawLiquidKey(c, r, rad, press, t.dark, width.toFloat(), height.toFloat(), auroraTime(), auroraCols,
                 alpha * (1f - kr.depth * 0.6f))) { fill.color = keyFill(k).mul(alpha); c.drawRoundRect(r, rad, rad, fill) }
             // crisp outline so every key reads clearly even on bright backgrounds
             stroke.shader = null; stroke.strokeWidth = dp(1f)
-            stroke.color = (if (t.dark) Color.WHITE.alpha(90) else Color.BLACK.alpha(28)).mul(alpha)
+            stroke.color = (if (t.dark) Color.WHITE.alpha(70) else Color.BLACK.alpha(34)).mul(alpha)
             c.drawRoundRect(RectF(r).apply { inset(dp(0.5f), dp(0.5f)) }, rad, rad, stroke)
             if (k.t == T.SHIFT && shiftLevel() > 0f) { fill.color = t.accent.alpha((90 * shiftLevel()).toInt()); c.drawRoundRect(r, rad, rad, fill) }
             drawLabel(c, k, r, alpha * (1f - kr.depth * 0.8f) * labelFade)
@@ -891,12 +896,15 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (soundPanel) { drawSoundPanel(c); return }
         composeText?.let { drawCompose(c, it); return }
         liveLang?.let { drawLive(c, it); return }
-        val sp = ease(prog(stripAt, 180))
         val showSug = mode != Mode.EMOJI && suggestions.isNotEmpty()
         val showOldSug = mode != Mode.EMOJI && oldSuggestions.isNotEmpty()
-        if (sp < 1f) {
+        // word → word: a gentle in-place crossfade; toolbar ↔ words: a slower soft fade
+        val sp = smooth(prog(stripAt, if (showSug && showOldSug) 200 else 260))
+        if (sp < 1f) animating = true
+        if (sp < 1f && !(showSug && showOldSug)) {
             if (showOldSug) drawSuggestions(c, oldSuggestions, 1f - sp, false) else drawToolbar(c, 1f - sp, false)
         }
+        if (showSug && showOldSug && sp < 1f && calChip == null) { drawSugCross(c, sp); return }
         val cal = calChip
         if (cal != null && showSug) {
             val cw = drawCalChip(c, cal, kbL + side + dp(4f))
@@ -951,12 +959,42 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         icon(c, Ic.CLOSE, close.centerX(), close.centerY(), 20f, t.modText.mul(ip), false)
     }
 
+    private fun smooth(x: Float) = x * x * (3f - 2f * x)
+    private fun sugOrder(n: Int) = when (n) { 1 -> listOf(-1, 0, -1); 2 -> listOf(1, 0, -1); else -> listOf(1, 0, 2) }
+
+    /** Typing: slots whose word stays the same don't move at all; changed ones fade over in place. */
+    private fun drawSugCross(c: Canvas, p: Float) {
+        val h = stripH; val L = kbL
+        val sw = (kbR - L - 2 * side) / 3f
+        val on = sugOrder(suggestions.size); val off = sugOrder(oldSuggestions.size)
+        for (i in 0 until 3) {
+            val r = RectF(L + side + i * sw, 0f, L + side + (i + 1) * sw, h)
+            val nw = on[i].let { if (it >= 0) suggestions.getOrNull(it) else null }
+            val ow = off[i].let { if (it >= 0) oldSuggestions.getOrNull(it) else null }
+            text.typeface = if (i == 1) gsfMed else gsf; text.textSize = dp(16f)
+            fun word(s: String, a: Float) {
+                if (a <= 0.01f) return
+                text.color = t.text.mul(a); shadowFor(text)
+                c.drawText(TextUtils.ellipsize(s, text, sw - dp(12f), TextUtils.TruncateAt.END).toString(), r.centerX(), h / 2 + dp(5.5f), text)
+                text.clearShadowLayer()
+            }
+            if (nw != null) stripSlots += "s:$nw" to r
+            if (nw != null && pressedSlot == "s:$nw") { fill.color = t.pressed; c.drawRoundRect(r.left + dp(4f), dp(6f), r.right - dp(4f), h - dp(6f), dp(20f), dp(20f), fill) }
+            if (nw == ow) { if (nw != null) word(nw, 1f) }
+            else {
+                ow?.let { word(it, (1f - p) * (1f - p)) }
+                nw?.let { word(it, p) }
+            }
+            if (i < 2) { fill.color = t.hint.alpha(60); c.drawRect(r.right - dp(0.5f), dp(14f), r.right + dp(0.5f), h - dp(14f), fill) }
+        }
+    }
+
     private fun drawSuggestions(c: Canvas, list: List<String>, a: Float, live: Boolean, leftX: Float = -1f) {
         if (a <= 0.01f) return
         val h = stripH; val w = kbR; val L = if (leftX >= 0f) leftX - side else kbL
         val order = when (list.size) { 1 -> listOf(-1, 0, -1); 2 -> listOf(1, 0, -1); else -> listOf(1, 0, 2) }
         val sw = (w - L - 2 * side) / 3f
-        val dy = (1f - a) * dp(6f) * (if (live) 1f else -1f)
+        val dy = (1f - a) * dp(3f) * (if (live) 1f else -1f)
         order.forEachIndexed { i, si ->
             val r = RectF(L + side + i * sw, 0f, L + side + (i + 1) * sw, h)
             if (si >= 0 && si < list.size) {
@@ -1541,6 +1579,14 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 // an earlier finger keeps its key (committed on its own release), but loses long-press
                 removeCallbacks(longPress); removeCallbacks(repeat)
                 if (popup != null) return true
+                // fast two-thumb typing: the letter under the earlier finger is typed now, in the order you touched
+                if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+                    ptrs.values.filter { it.kr?.key?.t == T.CHAR && !trackOn && !rolling }.toList().forEach { op ->
+                        val okr = op.kr!!; ptrs.remove(op.id); pressUp(okr)
+                        if (previewKR != null) previewUp = now()
+                        commit(resolve(op, okr))
+                    }
+                }
                 ptrs[id] = Ptr(id, kr, x, y, x, y)
                 primary = id
                 if (kr == null) return true

@@ -159,12 +159,17 @@ object GlassFx {
             col.g = behind(src).g;
             col.b = behind(src - dd).b;
             // glass body tint
-            col = mix(col, dark > 0.5 ? half3(0.10) : half3(1.0), 0.04 + 0.06 * press);
+            // glass body: a lighter, slightly brighter lens than the sheet around it, so every key reads as an object
+            col = mix(col, half3(1.0), (dark > 0.5 ? 0.11 : 0.30) + 0.08 * press);
+            col = mix(half3(dot(col, half3(0.299, 0.587, 0.114))), col, 1.15);
             // light from the top left: specular sweep on the rim + soft sheen on top
             float2 nd = normalize(nn + float2(0.0001));
             float spec = pow(clamp(dot(nd, normalize(float2(-0.55, -0.85))), 0.0, 1.0), 4.0) * bend;
             float back = pow(clamp(dot(nd, normalize(float2(0.6, 0.8))), 0.0, 1.0), 6.0) * bend;
             float rim = (1.0 - smoothstep(0.6, 2.2, -d));
+            // a hairline of light that wraps the key, brightest at the top
+            float edge = (1.0 - smoothstep(0.0, 1.4, -d)) * (0.55 + 0.45 * clamp(-nn.y, 0.0, 1.0));
+            col += half3(edge * 0.35);
             float sheen = smoothstep(0.0, 1.0, 1.0 - (p.y - rect.y) / (hs.y * 1.1)) * 0.10;
             col += half3(spec * 0.32 + back * 0.12 + rim * 0.22 + sheen * 0.5);
             // a whisper of inner shadow along the bottom edge for thickness
