@@ -81,7 +81,7 @@ object Prefs {
     fun setColorSource(c: Context, v: Int) = sp(c).edit().putInt("colorSource", v).apply()
     fun customSeed(c: Context) = sp(c).getInt("customSeed", 0xFF4C6EF5.toInt())
     fun setCustomSeed(c: Context, v: Int) = sp(c).edit().putInt("customSeed", v).apply()
-    fun lastLang(c: Context) = sp(c).getString("lastLang", "Engelska")!!
+    fun lastLang(c: Context) = sp(c).getString("lastLang", "Svenska")!!
     fun setLastLang(c: Context, v: String) = sp(c).edit().putString("lastLang", v).apply()
 
     fun recents(c: Context): List<String> = sp(c).getString("recents", "")!!.split('\u0001').filter { it.isNotEmpty() }

@@ -506,6 +506,12 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         getSystemService(ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Gemini", text))
     }
 
+    override fun geminiScanScreen() {
+        requestHideSelf(0)
+        try { startActivity(Intent(this, ScreenTranslateActivity::class.java).putExtra("mode", "copy").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (e: Exception) { Crash.log(this, "scanScreen", e) }
+    }
+
     override fun geminiTranslateScreen(lang: String) {
         requestHideSelf(0)
         try { startActivity(Intent(this, ScreenTranslateActivity::class.java).putExtra("lang", lang).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }

@@ -50,6 +50,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fun clipPaste(text: String) {}
         fun clipPasteImage(uri: String) {}
         fun composeStart() {}
+        fun geminiScanScreen() {}
         fun composeSend() {}
         fun composeCancel() {}
         fun onCursorV(steps: Int) {}
@@ -1737,7 +1738,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
  * text, action chips that float in, a shimmering "thinking" state and a reveal of the result.
  */
 internal class GeminiPanel(private val v: KeyboardView) {
-    private enum class Phase { SCAN, CHOOSE, LANG, LOADING, RESULT, ERROR }
+    private enum class Phase { SCAN, CHOOSE, FIX, LANG, LOADING, RESULT, ERROR }
     private var langForScreen = false
     private var phase = Phase.SCAN
     private var phaseAt = 0L
@@ -1762,7 +1763,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
 
     fun open(s: List<Pair<String, String>>) {
         sources = s; src = 0; result = ""; error = ""; scroll = 0f; action = null
-        openAt = now(); go(if (s.isEmpty()) Phase.CHOOSE else Phase.SCAN)
+        openAt = now(); go(Phase.CHOOSE)
     }
 
     private fun go(p: Phase) { phase = p; phaseAt = now(); scroll = 0f; v.invalidate() }
@@ -1789,13 +1790,25 @@ internal class GeminiPanel(private val v: KeyboardView) {
         v.text.typeface = v.gsfMed; v.text.textSize = dp(17f); v.text.color = t.text
         val title = when (phase) {
             Phase.SCAN -> "Läser texten…"; Phase.LOADING -> action?.label ?: "Gemini"
-            Phase.RESULT -> action?.label ?: "Gemini"; else -> "Gemini"
+            Phase.RESULT -> action?.label ?: "Gemini"; Phase.CHOOSE -> "Vad vill du göra?"
+            Phase.FIX -> "Fixa din text"; Phase.LANG -> "Välj språk"; else -> "Gemini"
         }
         c.drawText(title, v.side + dp(48f), h / 2 + dp(6f), v.text)
         v.text.textAlign = Paint.Align.CENTER
         val close = RectF(v.width - v.side - dp(48f), 0f, v.width - v.side - dp(4f), h)
-        hits.removeAll { it.first == "close" }
+        hits.removeAll { it.first == "close" || it.first == "title" }
         hits += "close" to close
+        if (phase == Phase.CHOOSE) {
+            val label = "Språk: " + Prefs.lastLang(v.context)
+            v.text.typeface = v.gsfMed; v.text.textSize = dp(13f)
+            val w = v.text.measureText(label) + dp(26f)
+            val chip = RectF(close.left - w - dp(4f), dp(8f), close.left - dp(4f), h - dp(8f))
+            v.fill.color = if (pressed == "title") t.accent else t.mod
+            c.drawRoundRect(chip, chip.height() / 2, chip.height() / 2, v.fill)
+            v.text.color = if (pressed == "title") t.accentText else t.modText
+            c.drawText(label, chip.centerX(), chip.centerY() + dp(4.5f), v.text)
+            hits += "title" to chip
+        }
         if (pressed == "close") { v.fill.color = t.pressed; c.drawCircle(close.centerX(), close.centerY(), dp(19f), v.fill) }
         v.icon(c, Ic.CLOSE, close.centerX(), close.centerY(), 22f, t.modText, false)
     }
@@ -1816,7 +1829,8 @@ internal class GeminiPanel(private val v: KeyboardView) {
                 val sp = prog(phaseAt, 1300)
                 if (sp >= 1f) go(Phase.CHOOSE)
             }
-            Phase.CHOOSE -> chips(c, t, box)
+            Phase.CHOOSE -> tiles(c, t, box)
+            Phase.FIX -> chips(c, t, box)
             Phase.LANG -> langChips(c, t, box)
             Phase.LOADING -> {
                 card(c, t, box, 1f)
@@ -1891,6 +1905,119 @@ internal class GeminiPanel(private val v: KeyboardView) {
     }
     private var maxScroll = 0f
 
+    // ---- the four big tiles, each with a tiny looping animation that shows what it does ----
+    private fun tiles(c: Canvas, t: KbTheme, box: RectF) {
+        val hasText = sources.any { it.second.isNotBlank() }
+        val lang = Prefs.lastLang(v.context)
+        val items = listOf(
+            Triple("translate", "Översätt skärmen", "Allt på skärmen blir $lang"),
+            Triple("scan", "Kopiera text", "Plocka text från skärmen"),
+            Triple("write", "Skriv åt mig", "Säg vad du vill – Gemini skriver"),
+            Triple("fix", "Fixa min text", if (hasText) "Rätta, snygga till, byt ton" else "Skriv eller markera text först"),
+        )
+        val gap = dp(8f)
+        val tw = (box.width() - gap) / 2f; val th = (box.height() - gap) / 2f
+        items.forEachIndexed { i, (id, title, sub) ->
+            val col = i % 2; val row = i / 2
+            val p = (((now() - phaseAt - i * 70).toFloat() / 520f).coerceIn(0f, 1f)).let { f ->
+                // soft spring with a little overshoot
+                val c1 = 1.25f; val x = f - 1f; 1f + (c1 + 1f) * x * x * x + c1 * x * x }
+            val base = RectF(box.left + col * (tw + gap), box.top + row * (th + gap), box.left + col * (tw + gap) + tw, box.top + row * (th + gap) + th)
+            val pr = if (pressed == "tile:$id") 0.96f else 1f
+            val sc = (0.86f + 0.14f * p) * pr
+            val a = p.coerceIn(0f, 1f) * (if (id == "fix" && !hasText) 0.5f else 1f)
+            c.save()
+            c.translate(0f, (1f - p.coerceAtMost(1f)) * dp(18f))
+            c.scale(sc, sc, base.centerX(), base.centerY())
+            val rad = dp(22f)
+            v.fill.color = t.key.let { it.alpha(((max(it ushr 24, 90)) * a).toInt()) }
+            c.drawRoundRect(base, rad, rad, v.fill)
+            if (t.glass == 2) v.liquidRim(c, base, rad, false, a)
+            // illustration
+            val ill = RectF(base.left + dp(10f), base.top + dp(10f), base.left + dp(10f) + min(dp(54f), th - dp(20f)), base.top + dp(10f) + min(dp(54f), th - dp(20f)))
+            illustrate(c, t, id, ill, a)
+            // texts
+            v.text.textAlign = Paint.Align.LEFT
+            v.text.typeface = v.gsfMed; v.text.textSize = dp(14.5f); v.text.color = t.text.alpha((255 * a).toInt())
+            val tx = ill.right + dp(10f)
+            val maxW = base.right - tx - dp(8f)
+            c.drawText(android.text.TextUtils.ellipsize(title, v.text, maxW, android.text.TextUtils.TruncateAt.END).toString(), tx, ill.top + dp(18f), v.text)
+            body.typeface = v.gsf; body.textSize = dp(12f); body.color = t.hint.alpha((((t.hint ushr 24) and 255) * a).toInt())
+            val sl = StaticLayout.Builder.obtain(sub, 0, sub.length, body, maxW.toInt().coerceAtLeast(10)).setMaxLines(3)
+                .setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+            c.save(); c.translate(tx, ill.top + dp(25f)); sl.draw(c); c.restore()
+            v.text.textAlign = Paint.Align.CENTER
+            c.restore()
+            hits += "tile:$id" to base
+        }
+    }
+
+    /** Little looping drawings that show what each tile does. */
+    private fun illustrate(c: Canvas, t: KbTheme, id: String, r: RectF, a: Float) {
+        val time = (now() % 100000) / 1000f
+        val f = v.fill
+        f.color = t.mod.let { it.alpha(((max(it ushr 24, 120)) * a).toInt()) }
+        c.drawRoundRect(r, dp(14f), dp(14f), f)
+        c.save(); c.clipRect(r)
+        val ac = t.accent
+        when (id) {
+            "translate" -> {
+                val words = listOf("Hej", "Hello", "Hola", "Ciao")
+                val k = (time / 1.2f).toInt(); val ph = (time / 1.2f) % 1f
+                val out = ((ph - 0.75f) / 0.25f).coerceIn(0f, 1f)
+                val inn = (ph / 0.2f).coerceIn(0f, 1f)
+                v.text.typeface = v.gsfMed; v.text.textSize = dp(14f)
+                v.text.color = t.text.alpha((255 * a * inn * (1f - out)).toInt())
+                c.drawText(words[k % words.size], r.centerX(), r.centerY() + dp(5f) + (1f - inn) * dp(8f) - out * dp(8f), v.text)
+                // tiny globe swirl
+                v.stroke.color = ac.alpha((200 * a).toInt()); v.stroke.strokeWidth = dp(2f); v.stroke.shader = null
+                c.drawArc(RectF(r).apply { inset(dp(5f), dp(5f)) }, time * 120f % 360f, 80f, false, v.stroke)
+            }
+            "scan" -> {
+                for (i in 0 until 3) {
+                    val y = r.top + dp(14f) + i * dp(12f)
+                    val w = r.width() * (if (i == 2) 0.45f else 0.7f)
+                    val sy = r.top + ((time * 0.9f) % 1f) * r.height()
+                    val lit = y < sy
+                    f.color = (if (lit) ac else t.hint).alpha(((if (lit) 230 else 110) * a).toInt())
+                    c.drawRoundRect(r.left + dp(8f), y, r.left + dp(8f) + w, y + dp(5f), dp(2.5f), dp(2.5f), f)
+                }
+                val sy = r.top + ((time * 0.9f) % 1f) * r.height()
+                f.shader = LinearGradient(0f, sy - dp(10f), 0f, sy + dp(2f), Color.TRANSPARENT, ac.alpha((150 * a).toInt()), Shader.TileMode.CLAMP)
+                c.drawRect(r.left, sy - dp(10f), r.right, sy + dp(2f), f); f.shader = null
+            }
+            "write" -> {
+                val ph = (time / 2.4f) % 1f
+                for (i in 0 until 3) {
+                    val lp = ((ph * 3f - i) ).coerceIn(0f, 1f)
+                    val y = r.top + dp(15f) + i * dp(12f)
+                    val full = r.width() * (if (i == 2) 0.4f else 0.66f)
+                    f.color = t.text.alpha((170 * a).toInt())
+                    c.drawRoundRect(r.left + dp(8f), y, r.left + dp(8f) + full * lp, y + dp(5f), dp(2.5f), dp(2.5f), f)
+                    if (lp in 0.01f..0.99f) v.sparkle(c, r.left + dp(10f) + full * lp, y + dp(2.5f), dp(11f), time * 200f, a)
+                }
+            }
+            "fix" -> {
+                val ph = (time / 2f) % 1f
+                v.text.typeface = v.gsfMed; v.text.textSize = dp(13f)
+                val fixed = ph > 0.5f
+                v.text.color = t.text.alpha((230 * a).toInt())
+                c.drawText(if (fixed) "hej!" else "hje", r.centerX(), r.centerY() + dp(2f), v.text)
+                val tw = v.text.measureText(if (fixed) "hej!" else "hje")
+                if (!fixed) {   // red squiggle
+                    val pth = Path(); var x = r.centerX() - tw / 2; pth.moveTo(x, r.centerY() + dp(8f))
+                    while (x < r.centerX() + tw / 2) { pth.quadTo(x + dp(2f), r.centerY() + dp(5f), x + dp(4f), r.centerY() + dp(8f)); x += dp(4f) }
+                    v.stroke.shader = null; v.stroke.color = 0xFFE5484D.toInt().alpha((230 * a).toInt()); v.stroke.strokeWidth = dp(1.6f)
+                    c.drawPath(pth, v.stroke)
+                } else {
+                    val k = ((ph - 0.5f) / 0.2f).coerceIn(0f, 1f)
+                    v.icon(c, Ic.CHECK, r.centerX(), r.centerY() + dp(16f), 16f * (0.6f + 0.4f * k), 0xFF34C759.toInt().alpha((255 * a * k).toInt()), false)
+                }
+            }
+        }
+        c.restore()
+    }
+
     private fun chips(c: Canvas, t: KbTheme, box: RectF) {
         var y = box.top + dp(4f)
         val chipH = dp(36f)
@@ -1917,8 +2044,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
             v.text.textAlign = Paint.Align.CENTER
             y += dp(32f)
         }
-        val items = listOf("compose" to "Komponera…") + Gemini.actions.map { it.id to it.label } +
-            listOf("tr" to "Översätt text…", "screentr" to "Översätt skärmen", "screen" to "Fråga om skärmen")
+        val items = Gemini.actions.map { it.id to it.label } + listOf("tr" to "Översätt text…", "back" to "← Tillbaka")
         var x = box.left
         v.text.typeface = v.gsfMed; v.text.textSize = dp(13.5f)
         items.forEachIndexed { i, (id, label) ->
@@ -2008,9 +2134,15 @@ internal class GeminiPanel(private val v: KeyboardView) {
         when {
             id == "close" || id == "b:back" && phase != Phase.ERROR -> v.playExit { v.closeGemini() }
             id == "b:back" -> go(Phase.CHOOSE)
+            id == "title" && phase == Phase.CHOOSE -> { langForScreen = true; go(Phase.LANG) }
             id.startsWith("src:") -> { src = id.substring(4).toInt(); go(Phase.SCAN) }
             id == "a:screen" || id == "b:screen" -> { v.closeGemini(); l.geminiScreen() }
             id == "a:screentr" -> { langForScreen = true; go(Phase.LANG) }
+            id == "tile:translate" -> { v.closeGemini(); l.geminiTranslateScreen(Prefs.lastLang(v.context)) }
+            id == "tile:scan" -> { v.closeGemini(); l.geminiScanScreen() }
+            id == "tile:write" -> { v.closeGemini(); l.composeStart() }
+            id == "tile:fix" -> { if (sources.any { it.second.isNotBlank() }) go(Phase.FIX) else v.listener.feedback(true) }
+            id == "a:back" -> go(Phase.CHOOSE)
             id == "a:compose" -> { v.closeGemini(); l.composeStart() }
             id == "a:tr" -> { if (sources.getOrNull(src)?.second.isNullOrBlank()) return; langForScreen = false; go(Phase.LANG) }
             id.startsWith("l:") -> {

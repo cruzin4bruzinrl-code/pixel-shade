@@ -34,11 +34,14 @@ class ScreenTranslateActivity : Activity() {
     private var shot: Bitmap? = null
     private var found: List<Local.Found> = emptyList()
     private var run = 0
+    private var copyMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lang = intent.getStringExtra("lang") ?: Prefs.lastLang(this)
+        copyMode = intent.getStringExtra("mode") == "copy"
         view = TranslateView(this)
+        view.copyMode = copyMode
         setContentView(view)
         window.insetsController?.hide(WindowInsets.Type.systemBars())
         val mpm = getSystemService(MediaProjectionManager::class.java)
@@ -67,7 +70,7 @@ class ScreenTranslateActivity : Activity() {
             found = list
             if (list.isEmpty()) { view.fail("Hittade ingen text att översätta."); return@read }
             view.setFound(list)
-            translate()
+            if (copyMode) view.status("Tryck eller dra över texten du vill ha") else translate()
         }
     }
 
@@ -88,6 +91,15 @@ class ScreenTranslateActivity : Activity() {
     }
 
     fun pickLang(l: String) { lang = l; Prefs.setLastLang(this, l); if (found.isNotEmpty()) translate() }
+
+    /** Copies the chosen text blocks (in reading order) and closes with a soft fade. */
+    fun copyBlocks(idx: List<Int>) {
+        val pick = (if (idx.isEmpty()) found.indices.toList() else idx).sortedWith(compareBy({ found[it].box.top / 24 }, { found[it].box.left }))
+        val txt = pick.joinToString("\n") { found[it].text }
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Text från skärmen", txt))
+        Toast.makeText(this, if (idx.isEmpty()) "All text kopierad" else "Kopierat", Toast.LENGTH_SHORT).show()
+        close()
+    }
 
     fun copyAll(texts: List<String>) {
         getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Översättning", texts.joinToString("\n")))
@@ -126,6 +138,11 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
     private var error: String? = null
     private var lang = ""
     private var showOriginal = false
+    var copyMode = false
+    private val selected = LinkedHashSet<Int>()
+    private val selAt = HashMap<Int, Long>()
+    private val blockRects = ArrayList<RectF>()
+    private var dragAdd: Boolean? = null
     private var origAt = 0L
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -142,7 +159,7 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
 
     fun setShot(b: Bitmap) { shot = b; shotAt = now(); working = true; invalidate() }
     fun status(s: String) { statusText = s; invalidate() }
-    fun setFound(f: List<Local.Found>) { found = f; foundAt = now(); bgCols.clear(); invalidate() }
+    fun setFound(f: List<Local.Found>) { found = f; foundAt = now(); bgCols.clear(); if (copyMode) working = false; invalidate() }
     fun startTranslating(l: String) { lang = l; tr = null; error = null; working = true; layouts.clear(); langOpen = false; statusText = "Översätter till ${l.lowercase()}…"; invalidate() }
     fun setTranslations(t: List<String>) { tr = t; trAt = now(); working = false; layouts.clear(); invalidate() }
     fun fail(e: String) { error = e; working = false; invalidate() }
@@ -187,6 +204,8 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
     private fun mapRect(m: Matrix, r: Rect) = RectF(r).also { m.mapRect(it) }
 
     private fun drawBlocks(c: Canvas, b: Bitmap, m: Matrix) {
+        blockRects.clear()
+        if (copyMode) { drawSelectable(c, m); return }
         val trList = tr
         val origP = if (showOriginal) ease(prog(origAt, 260)) else 1f - ease(prog(origAt, 260))
         found.forEachIndexed { i, f ->
@@ -224,6 +243,29 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
             }
         }
     }
+
+    /** Copy mode: every text block gets a soft glowing outline; chosen ones fill in with a gentle pop. */
+    private fun drawSelectable(c: Canvas, m: Matrix) {
+        found.forEachIndexed { i, f ->
+            val r = mapRect(m, f.box).apply { inset(-dp(4f), -dp(3f)) }
+            blockRects += r
+            val appear = ease(((now() - foundAt - i * 18).toFloat() / 360f).coerceIn(0f, 1f))
+            if (appear <= 0f) return@forEachIndexed
+            val sel = i in selected
+            val sp = selAt[i]?.let { ease(((now() - it).toFloat() / 220f).coerceIn(0f, 1f)) } ?: 1f
+            val k = if (sel) sp else 1f - sp
+            c.save()
+            val s = 1f + 0.04f * k * (1f - k) * 4f
+            c.scale(s, s, r.centerX(), r.centerY())
+            fill.color = 0xFF8AB4F8.toInt(); fill.alpha = (int(70 * k + 18 * (1f - k)) * appear).toInt()
+            c.drawRoundRect(r, dp(8f), dp(8f), fill); fill.alpha = 255
+            stroke.color = if (sel) 0xFF8AB4F8.toInt() else Color.WHITE
+            stroke.alpha = ((if (sel) 255 else 150) * appear).toInt(); stroke.strokeWidth = dp(if (sel) 2f else 1.2f)
+            c.drawRoundRect(r, dp(8f), dp(8f), stroke); stroke.alpha = 255
+            c.restore()
+        }
+    }
+    private fun int(f: Float) = f
 
     private fun layoutFor(i: Int, text: String, r: RectF, col: Int): StaticLayout {
         layouts[i]?.let { if (it.paint.color or (0xFF shl 24) == col or (0xFF shl 24)) return it }
@@ -271,10 +313,10 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
         c.drawRoundRect(bar, barH / 2, barH / 2, fill); fill.alpha = 255
         val spin = if (working) (time() * 120f) % 360f else 0f
         sparkle(c, bar.left + dp(32f), bar.centerY(), dp(22f), spin)
-        val btnW = dp(46f); val btns = listOf("lang", "orig", "copy", "close")
+        val btnW = dp(46f); val btns = if (copyMode) listOf("all", "copy", "close") else listOf("lang", "orig", "copy", "close")
         val btnLeft = bar.right - dp(6f) - btnW * btns.size
         tp.typeface = gsfMed; tp.textSize = dp(15f); tp.color = Color.WHITE; tp.alpha = (255 * k).toInt(); tp.textAlign = Paint.Align.LEFT
-        val status = error ?: if (working) statusText else if (showOriginal) "Original" else lang
+        val status = error ?: if (copyMode) (if (found.isEmpty()) statusText else if (selected.isEmpty()) "Tryck eller dra över texten" else "${selected.size} valda") else if (working) statusText else if (showOriginal) "Original" else lang
         val avail = btnLeft - (bar.left + dp(56f)) - dp(6f)
         c.drawText(TextUtils.ellipsize(status, tp, avail, TextUtils.TruncateAt.END).toString(), bar.left + dp(56f), bar.centerY() + dp(5.5f), tp)
         btns.forEachIndexed { i, id ->
@@ -290,6 +332,7 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
         stroke.color = Color.WHITE; stroke.alpha = (255 * a).toInt(); stroke.strokeWidth = dp(2f)
         when (id) {
             "lang" -> { tp.textAlign = Paint.Align.CENTER; tp.textSize = dp(14f); c.drawText("文A", cx, cy + dp(5f), tp); tp.textAlign = Paint.Align.LEFT }
+            "all" -> { tp.textAlign = Paint.Align.CENTER; tp.textSize = dp(13f); c.drawText("Allt", cx, cy + dp(5f), tp); tp.textAlign = Paint.Align.LEFT }
             "orig" -> { c.drawCircle(cx, cy, dp(8f), stroke); fill.color = Color.WHITE
                 c.drawArc(RectF(cx - dp(8f), cy - dp(8f), cx + dp(8f), cy + dp(8f)), 90f, 180f, true, fill) }
             "copy" -> { c.drawRoundRect(RectF(cx - dp(4f), cy - dp(8f), cx + dp(8f), cy + dp(5f)), dp(2.5f), dp(2.5f), stroke)
@@ -325,16 +368,36 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
         tp.alpha = 255
     }
 
+    private fun toggle(i: Int, add: Boolean) {
+        if (add == (i in selected)) return
+        if (add) selected += i else selected -= i
+        selAt[i] = now()
+        performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> pressed = hits.lastOrNull { it.second.contains(e.x, e.y) }?.first
+            MotionEvent.ACTION_DOWN -> {
+                pressed = hits.lastOrNull { it.second.contains(e.x, e.y) }?.first
+                if (pressed == null && copyMode) {
+                    val i = blockRects.indexOfFirst { it.contains(e.x, e.y) }
+                    if (i >= 0) { dragAdd = i !in selected; toggle(i, dragAdd!!) }
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val add = dragAdd
+                if (add != null) { val i = blockRects.indexOfFirst { it.contains(e.x, e.y) }; if (i >= 0) toggle(i, add) }
+            }
             MotionEvent.ACTION_UP -> {
                 val p = pressed; pressed = null
+                if (dragAdd != null) { dragAdd = null; return true }
                 if (p == null || hits.none { it.first == p && it.second.contains(e.x, e.y) }) { langOpen = false; return true }
                 when {
                     p == "close" -> act.close()
                     p == "orig" -> { showOriginal = !showOriginal; origAt = now() }
+                    p == "copy" && copyMode -> act.copyBlocks(selected.toList())
+                    p == "all" -> { found.indices.forEach { toggle(it, true) } }
                     p == "copy" -> tr?.let { act.copyAll(it) }
                     p == "lang" -> { langOpen = !langOpen; langAt = now() }
                     p.startsWith("l:") -> { langOpen = false; act.pickLang(p.substring(2)) }

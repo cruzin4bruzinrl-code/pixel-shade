@@ -44,7 +44,8 @@ object Fx {
             float core = exp(-inside / (width * 0.16));
             half3 col = pal(ang + time * 0.07 + 0.04 * wob);
             col = mix(col, half3(1.0), core * 0.35);
-            float a = clamp((bloom * 0.6 + core * 0.7) * strength, 0.0, 1.0);
+            float outside = dist > 0.0 ? exp(-dist / (width * 0.35)) : 1.0;   // fade softly outside the shape
+            float a = clamp((bloom * 0.6 + core * 0.7) * strength * outside, 0.0, 1.0);
             return half4(col * a, a);
         }
     """
