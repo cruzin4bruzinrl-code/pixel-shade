@@ -461,7 +461,13 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
             val txt = clip.getItemAt(0)?.coerceToText(this)?.toString() ?: return
             // the clipboard is re-read every time a field opens: only count it as new when it really was copied again
             val stamp = clip.description?.timestamp ?: 0L
-            val copiedAt = if (stamp > 0) System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - stamp) else 0L
+            // the clip's timestamp is wall-clock on this phone (older Androids used uptime): accept either, never the future
+            val now = System.currentTimeMillis()
+            val copiedAt = when {
+                stamp <= 0 -> now
+                stamp in (now - 400L * 86_400_000)..(now + 60_000) -> stamp
+                else -> now - (android.os.SystemClock.elapsedRealtime() - stamp)
+            }.coerceAtMost(now)
             val sp = getSharedPreferences("glas", MODE_PRIVATE)
             val key = "$stamp|${txt.hashCode()}"
             if (sp.getString("lastClipKey", "") == key) return

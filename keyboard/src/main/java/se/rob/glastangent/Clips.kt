@@ -17,7 +17,13 @@ object Clips {
         val out = ArrayList<Clip>()
         try {
             val a = JSONArray(file(c).readText())
-            for (i in 0 until a.length()) { val o = a.getJSONObject(i); out += Clip(o.getString("t"), o.getLong("d"), o.optBoolean("p"), o.optString("u").ifEmpty { null }) }
+            val now = System.currentTimeMillis()
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                // earlier versions could stamp old copies far in the future ("nyss" forever): send those back a day
+                val d = o.getLong("d").let { if (it > now + 60_000) now - 86_400_000 else it }
+                out += Clip(o.getString("t"), d, o.optBoolean("p"), o.optString("u").ifEmpty { null })
+            }
         } catch (_: Exception) { }
         list = out
         return out
@@ -35,7 +41,8 @@ object Clips {
         val own = load(c)
         val pinnedUris = own.mapNotNull { it.uri }.toSet()
         val shots = Shots.recent(c).filter { it.uri !in pinnedUris }
-        return (own + shots).sortedWith(compareByDescending<Clip> { it.pinned }.thenByDescending { it.time })
+        // newest first, always: a new screenshot or copy lands at the very top; pinned ones keep their pin but follow time
+        return (own + shots).sortedByDescending { it.time }
     }
 
     fun latestText(c: Context): Clip? = load(c).filter { it.uri == null }.maxByOrNull { it.time }
