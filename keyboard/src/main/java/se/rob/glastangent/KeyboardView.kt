@@ -16,6 +16,7 @@ import androidx.core.content.res.ResourcesCompat
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.pow
 
 /**
@@ -87,7 +88,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             field = v; invalidate()
         }
     var mode = Mode.LETTERS
-        set(v) { if (field != v) { field = v; relayout(animate = width > 0) } }
+        set(v) { if (field != v) { field = v; relayout(animate = width > 0); requestLayout() } }
     /** 0 off, 1 once, 2 caps lock */
     private var shiftAt = 0L
     private var shiftFrom = 0f
@@ -348,7 +349,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private fun contentH() = cardH() + stripH + keysH + arcRoom() + dp(6f) + navInset
     /** How much of the window top the shrunken (dropped) board leaves empty: we give it back to the app. */
     private fun dropShift(p: Float) = (keysTop + keysH) * 0.25f * p.coerceIn(0f, 1f)
-    private fun fittedH() = contentH() - dropShift(if (dropDrag || dropSim) dropStartH else dropP)
+    private fun fittedH() = if (panelMode()) contentH() else contentH() - dropShift(if (dropDrag || dropSim) dropStartH else dropP)
+    /** The grip: its own thin band above everything, so resizing never presses a tool by mistake. */
+    private val gripH get() = dp(16f)
     private var dropStartH = 0f
     private var dropRaw0 = 0f
     /** While the size handle is held the window stays at its tallest; the board is drawn at its live size at the bottom. */
@@ -698,12 +701,18 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
         c.save()
         val ch = cardH()
-        if (ch > 0f) { withAlpha(c, 1f - exitP) { drawTransCard(c, ch) }; c.translate(0f, ch) }
+        if (ch > 0f) {
+            withAlpha(c, 1f - exitP) {
+                drawGrip(c)
+                if (ch > gripH) { c.save(); c.translate(0f, gripH); drawTransCard(c, ch - gripH); c.restore() }
+            }
+            c.translate(0f, ch)
+        }
         if (exitP > 0f) { c.translate(0f, exitP * dp(44f)); c.scale(1f - 0.03f * exitP, 1f - 0.03f * exitP, width / 2f, height.toFloat()) }
-        val dropped = dropP > 0.001f
+        val dropped = dropP > 0.001f && !panelMode()
         if (dropped) { updateDropMatrix(); c.concat(dropM) }
         val stripIn = if (modeAt != 0L && now() - modeAt < 260) { animating = true; ease(prog(modeAt, 220)) } else 1f
-        withAlpha(c, (1f - exitP) * (0.15f + 0.85f * stripIn)) { drawStrip(c); drawSizeHandle(c) }
+        withAlpha(c, (1f - exitP) * (0.15f + 0.85f * stripIn)) { drawStrip(c) }
 
         if (panelMode()) {
             // the keys melt away under the opening panel, the panel rises in
@@ -1506,11 +1515,10 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         return min(h + dp(6f), dp(300f))
     }
 
-    /** Card height, eased when it appears or changes. */
+    /** Top band: the grip plus (when translating) the card. */
     private fun cardH(): Float {
         if (width == 0) return 0f
-        val target = cardContentH()
-        return target
+        return gripH + cardContentH()
     }
 
     private fun drawTransCard(c: Canvas, h: Float) {
@@ -1576,8 +1584,59 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         }
     }
 
+    private var gripping = false
+    private fun gripTouch(e: MotionEvent) {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (panelMode()) return
+                gripping = true; dropDrag = true; dropSim = false; pressedSlot = null
+                removeCallbacks(longPress); removeCallbacks(repeat)
+                dropStart = dropP; dropRaw0 = e.rawY; lastDragT = now(); sizeAt = now()
+                dragStartH = height; dropStartH = dropP; dragWinH = contentH().toInt()
+                l.onSizeDrag(true); requestLayout(); l.feedback(); invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!gripping) return
+                val t1 = now(); val dt = ((t1 - lastDragT) / 1000f).coerceAtLeast(0.001f)
+                val np = (dropStart + (e.rawY - dropRaw0) / dp(170f)).coerceIn(0f, 1f)
+                val tick = (np * 10).toInt(); if (tick != (dropP * 10).toInt()) l.feedback()
+                dropV = ((np - dropP) / dt).coerceIn(-12f, 12f); dropP = np; lastDragT = t1
+                invalidate()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!gripping) return
+                gripping = false; dropDrag = false; sizeAt = now()
+                val tg = dropP.let { if (it < 0.05f) 0f else it }
+                dropV = 0f; animateDrop(tg); Prefs.setDropLevel(context, tg)
+                if (abs(tg - dropP) < 0.003f) { dropP = tg; dropSim = false; post { dragWinH = 0; dragStartH = 0; dropStartH = dropP; l.onSizeDrag(false); requestLayout() } }
+                invalidate()
+            }
+        }
+    }
+
+    /** Grip pill: grows and lights up while you hold it; shows how big the keyboard is. */
+    private fun drawGrip(c: Canvas) {
+        if (panelMode()) return
+        val k = if (gripping) 1f else 1f - ease(prog(sizeAt, 300))
+        if (!gripping && k > 0f) animating = true
+        val w = dp(40f) + dp(28f) * k; val hh = dp(4f) + dp(2f) * k
+        val cy = gripH / 2 + dp(2f)
+        fill.color = if (k > 0.01f) lerpColor(t.hint.alpha(120), t.accent, k) else t.hint.alpha(120)
+        c.drawRoundRect(width / 2f - w / 2, cy - hh / 2, width / 2f + w / 2, cy + hh / 2, hh / 2, hh / 2, fill)
+        if (gripping) {
+            val pct = "${(100 - 25 * dropP).roundToInt()} %"
+            text.typeface = gsfMed; text.textSize = dp(12f); text.color = t.accentText
+            val lw = text.measureText(pct) + dp(20f)
+            fill.color = t.accent
+            c.drawRoundRect(width / 2f + w / 2 + dp(8f), cy - dp(11f), width / 2f + w / 2 + dp(8f) + lw, cy + dp(11f), dp(11f), dp(11f), fill)
+            c.drawText(pct, width / 2f + w / 2 + dp(8f) + lw / 2, cy + dp(4.2f), text)
+        }
+    }
+
     private fun cardTouch(e: MotionEvent, off: Float) {
-        val x = e.x; val y = e.y - off
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) gripping = false
+        if (gripping || (e.actionMasked == MotionEvent.ACTION_DOWN && e.y - off < gripH + dp(6f))) { gripTouch(e); return }
+        val x = e.x; val y = e.y - off - gripH
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { transPressed = transHits.lastOrNull { it.second.contains(x, y) }?.first; invalidate() }
             MotionEvent.ACTION_UP -> {
@@ -1746,7 +1805,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     private fun touchMapped(e: MotionEvent): Boolean {
         if (!panelMode() && handleDrop(e)) return true
-        if (dropP > 0.001f) {
+        if (dropP > 0.001f && !panelMode()) {
             val ev = MotionEvent.obtain(e); ev.transform(dropInv)
             val res = touchInner(ev); ev.recycle(); return res
         }
@@ -1757,19 +1816,16 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 dropDrag = false; lifting = false
-                if (dropP > 0.5f) {
-                    val b = RectF(0f, 0f, width.toFloat(), keysTop + keysH); dropM.mapRect(b)
-                    if (!b.contains(e.x, e.y)) { lifting = true; stripDownY = e.y; dropStart = dropP; return true }
-                }
+
                 val pt = floatArrayOf(e.x, e.y)
                 if (dropP > 0.001f) dropInv.mapPoints(pt)
-                stripTouch = pt[1] < keysTop && !soundPanel
+                stripTouch = false
                 stripDownY = e.y; dropStart = dropP; lastDragY = e.y; lastDragT = now()
                 return false
             }
             MotionEvent.ACTION_MOVE -> {
                 if (e.pointerCount > 1) return dropDrag
-                if (lifting || (stripTouch && !volDrag && abs(e.y - stripDownY) > dp(14f))) {
+                if (false) {
                     if (!dropDrag) {
                         dropDrag = true; pressedSlot = null; dropSim = false; stripDownY = e.y; dropStart = dropP
                         // window at full size while you drag (the app keeps its place), fitted again when you let go
