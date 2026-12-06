@@ -55,6 +55,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fun geminiScreenTask(kind: String) {}
         fun liveTranslateToggle() {}
         fun refreshClips() {}
+        fun onSizeDrag(active: Boolean) {}
         fun liveApply() {}
         fun setChatLang(lang: String) {}
         fun addToCalendar(hit: DateFind.Hit) {}
@@ -167,6 +168,10 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             MotionEvent.ACTION_DOWN -> {
                 if (!sizeHandleHit(e.x, e.y)) return false
                 sizeDrag = true; sizeY0 = e.rawY; size0 = kbSize(); sizeAt = now(); lastSizeTick = (size0 * 10).toInt()
+                // grow the window once to the largest size; the app keeps its place, nothing jumps while dragging
+                dragStartH = contentH().toInt()
+                sizeLive = 1f; dragWinH = contentH().toInt(); sizeLive = size0
+                l.onSizeDrag(true); requestLayout()
                 l.feedback(); invalidate(); return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -176,13 +181,16 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 if (abs(ns - sizeLive) > 0.002f) {
                     sizeLive = ns
                     val tick = (ns * 10).toInt(); if (tick != lastSizeTick) { lastSizeTick = tick; l.feedback() }
-                    requestLayout(); relayout()
+                    relayout(); invalidate()
                 }
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (!sizeDrag) return false
-                sizeDrag = false; sizeAt = now(); Prefs.setKbSize(context, kbSize()); l.feedback(); invalidate(); return true
+                sizeDrag = false; sizeAt = now(); Prefs.setKbSize(context, kbSize())
+                dragWinH = 0; dragStartH = 0
+                l.onSizeDrag(false); requestLayout(); relayout()
+                l.feedback(); invalidate(); return true
             }
         }
         return sizeDrag
@@ -197,7 +205,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         c.drawRoundRect(width / 2f - w / 2, dp(5f), width / 2f + w / 2, dp(5f) + hh, hh / 2, hh / 2, fill)
         if (sizeDrag) {
             text.typeface = gsfMed; text.textSize = dp(12f); text.color = t.hint
-            c.drawText(if (kbSize() < 0.33f) "Kompakt" else if (kbSize() < 0.66f) "Normal" else "Luftig", width / 2f, dp(26f), text)
+            val lab = if (kbSize() < 0.33f) "Kompakt" else if (kbSize() < 0.66f) "Normal" else "Luftig"
+            val lw = text.measureText(lab) + dp(24f)
+            fill.color = t.accent; c.drawRoundRect(width / 2f - lw / 2, dp(14f), width / 2f + lw / 2, dp(38f), dp(12f), dp(12f), fill)
+            text.color = t.accentText
+            c.drawText(lab, width / 2f, dp(30.5f), text)
         }
     }
     private fun letterRows() = if (rollOn()) 3 else if (Prefs.numberRow(context)) 5 else 4
@@ -323,9 +335,16 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     /** Keys stay at least ~78 % of their normal width in portrait (landscape allows a wider split). */
     private fun maxGap() = width * (if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) 0.4f else 0.22f)
 
+    private fun contentH() = stripH + keysH + arcRoom() + dp(6f) + navInset
+    /** While the size handle is held the window stays at its tallest; the board is drawn at its live size at the bottom. */
+    private var dragWinH = 0
+    private var dragStartH = 0
+    /** Extra window height above the board that the app should ignore (0 when not resizing). */
+    fun sizeSlack() = if (dragWinH > 0) dragWinH - dragStartH else 0
+
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = MeasureSpec.getSize(wSpec)
-        setMeasuredDimension(w, (stripH + keysH + arcRoom() + dp(6f) + navInset).toInt())
+        setMeasuredDimension(w, if (dragWinH > 0) dragWinH else contentH().toInt())
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
@@ -627,13 +646,17 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (themeFrom != null) animating = true
         val exitP = if (exitAt != 0L) prog(exitAt, 200).let { it * it * (3f - 2f * it) } else 0f
         if (exitAt != 0L) animating = true
-        val rTop = topRadius()
+        val off = if (dragWinH > 0) (height - contentH()).coerceAtLeast(0f) else 0f
+        val offSave = c.save()
+        if (off > 0f) { animating = true; c.translate(0f, off) }
+        val rTop = if (dragWinH > 0) dp(26f) else topRadius()
         var topClip = -1
         if (rTop > 0f) {
             topPath.reset()
-            topPath.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat() + rTop), floatArrayOf(rTop, rTop, rTop, rTop, 0f, 0f, 0f, 0f), Path.Direction.CW)
+            topPath.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat() - off + rTop), floatArrayOf(rTop, rTop, rTop, rTop, 0f, 0f, 0f, 0f), Path.Direction.CW)
             topClip = c.save(); c.clipPath(topPath)
         }
+        if (dragWinH > 0 && !drawBg) c.drawColor(t.bg)
         if (drawBg) c.drawColor(t.bg)
         if (t.glass > 0) drawBackdrop(c)
         if (t.glass > 0) {
@@ -663,7 +686,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val dropped = dropP > 0.001f
         if (dropped) { updateDropMatrix(); c.concat(dropM) }
         val stripIn = if (modeAt != 0L && now() - modeAt < 260) { animating = true; ease(prog(modeAt, 220)) } else 1f
-        withAlpha(c, (1f - exitP) * (0.15f + 0.85f * stripIn)) { if (sizeDrag) drawSizeHandle(c) else { drawStrip(c); drawSizeHandle(c) } }
+        withAlpha(c, (1f - exitP) * (0.15f + 0.85f * stripIn)) { drawStrip(c); drawSizeHandle(c) }
 
         if (panelMode()) {
             // the keys melt away under the opening panel, the panel rises in
@@ -717,6 +740,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             stroke.shader = null
             c.restoreToCount(topClip)
         }
+        c.restoreToCount(offSave)
         if (presses.values.any { !(it.down && prog(it.t0, 60) >= 1f) && !(!it.down && prog(it.t0, 200) >= 1f) }) animating = true
         presses.entries.removeAll { !it.value.down && prog(it.value.t0, 200) >= 1f }
         if (prog(shiftAt, 140) < 1f || prog(stripAt, 180) < 1f) animating = true

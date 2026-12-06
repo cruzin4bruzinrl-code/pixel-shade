@@ -415,6 +415,21 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun refreshClips() { captureClip() }
 
+    // ---- size handle: the window is tall while dragging, but apps keep seeing the old keyboard top ----
+    override fun onSizeDrag(active: Boolean) {
+        bgAnim?.cancel()
+        winBg.setColor(if (active) Color.TRANSPARENT else Themes.get(this, Prefs.theme(this), blurOk()).bg)
+    }
+
+    override fun onComputeInsets(outInsets: InputMethodService.Insets) {
+        super.onComputeInsets(outInsets)
+        val slack = kv?.sizeSlack() ?: 0
+        if (slack > 0) {
+            outInsets.contentTopInsets += slack
+            outInsets.visibleTopInsets += slack
+        }
+    }
+
     // a new screenshot while the keyboard is open shows up in the top row at once
     private val shotObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
