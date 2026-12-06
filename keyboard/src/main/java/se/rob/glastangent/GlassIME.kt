@@ -172,6 +172,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         super.onFinishInputView(finishingInput)
         kv?.saveBias()
         undoFix = null
+        if (compose != null) composeCancel()
         dict.save()
         kv?.suggestions = emptyList()
         if (kv?.mode in listOf(KeyboardView.Mode.GEMINI, KeyboardView.Mode.CLIP, KeyboardView.Mode.TOOLS)) kv?.mode = KeyboardView.Mode.LETTERS
@@ -232,6 +233,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     // ---- KeyboardView.Listener ---------------------------------------------------------------
 
     override fun onText(s: String) {
+        if (composeKey(s)) return
         val ic = currentInputConnection ?: return
         kv?.recent = null
         if (s.length == 1 && s[0] in ".,!?" && kv?.mode == KeyboardView.Mode.LETTERS && !autoSpace) autocorrect(ic)
@@ -251,6 +253,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onDelete() {
+        if (composeKey(null, delete = true)) return
         val ic = currentInputConnection ?: return
         // backspace right after an autocorrection puts your own word back (and learns it)
         undoFix?.let { (orig, fix) ->
@@ -270,6 +273,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onEnter() {
+        if (compose != null) { composeSend(); return }
         val ic = currentInputConnection ?: return
         val ei = info
         if (learnOn) currentWord().takeIf { it.isNotEmpty() }?.let { dict.learn(it) }
@@ -307,6 +311,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onSpace() {
+        if (composeKey(" ")) return
         val ic = currentInputConnection ?: return
         val fixed = kv?.mode == KeyboardView.Mode.LETTERS && autocorrect(ic)
         val now = System.currentTimeMillis()
@@ -409,6 +414,29 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun onSettings() {
         startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    override fun onSettings(askShots: Boolean) {
+        requestHideSelf(0)
+        startActivity(Intent(this, SettingsActivity::class.java).putExtra("askShots", askShots).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    // ---- Komponera: the strip becomes a prompt field; typing goes there until you send ----
+    private var compose: StringBuilder? = null
+    override fun composeStart() { compose = StringBuilder(); kv?.composeText = ""; kv?.shift = 1 }
+    override fun composeCancel() { compose = null; kv?.composeText = null }
+    override fun composeSend() {
+        val p = compose?.toString()?.trim() ?: return
+        if (p.isEmpty()) return
+        compose = null; kv?.composeText = null
+        kv?.geminiCompose(p)
+    }
+    private fun composeKey(s: String?, delete: Boolean = false): Boolean {
+        val b = compose ?: return false
+        if (delete) { if (b.isNotEmpty()) b.setLength(b.length - 1) } else if (s != null) b.append(s)
+        kv?.composeText = b.toString()
+        kv?.let { if (it.shift == 1) it.shift = 0 }
+        return true
     }
 
     override fun onCycleTheme() {

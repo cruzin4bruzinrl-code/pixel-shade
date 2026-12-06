@@ -104,7 +104,8 @@ internal class ClipPanel(private val v: KeyboardView) {
         }
         // masonry layout targets
         val gap = dp(8f); val colW = (a.width() - gap) / 2f
-        val colY = floatArrayOf(0f, 0f)
+        val y0 = if (Shots.allowed(v.context)) 0f else dp(56f)
+        val colY = floatArrayOf(y0, y0)
         tp.typeface = v.gsf; tp.textSize = dp(14.5f)
         for (cd in cards) {
             if (cd.clip.uri != null && (cd.layout == null || cd.w != colW)) {
@@ -125,12 +126,19 @@ internal class ClipPanel(private val v: KeyboardView) {
         contentH = max(colY[0], colY[1])
         cards.removeAll { it.outAt != 0L && prog(it.outAt, 340) >= 1f }
         c.save(); c.clipRect(a.left - dp(4f), a.top, a.right + dp(4f), a.bottom)
+        if (!Shots.allowed(v.context)) {   // one tap to let the history show your screenshots
+            val br = RectF(a.left, a.top + dp(4f) - scroll, a.right, a.top + dp(48f) - scroll)
+            headerHits += "perm" to br
+            v.fill.color = t.accent.alpha(60); c.drawRoundRect(br, dp(22f), dp(22f), v.fill)
+            v.text.typeface = v.gsfMed; v.text.textSize = dp(14f); v.text.color = t.text
+            c.drawText("Visa mina skärmbilder här – tryck för att tillåta", br.centerX(), br.centerY() + dp(5f), v.text)
+        }
         if (cards.isEmpty()) {
             v.text.typeface = v.gsfMed; v.text.textSize = dp(16f); v.text.color = t.text
             c.drawText("Inget kopierat än", a.centerX(), a.centerY() - dp(8f), v.text)
             v.text.typeface = v.gsf; v.text.textSize = dp(13.5f); v.text.color = t.hint
             c.drawText("Allt du kopierar samlas här. Håll på ett kort för att fästa det.", a.centerX(), a.centerY() + dp(16f), v.text)
-            if (!Shots.allowed(v.context)) c.drawText("Tillåt bilder i Glastangent för att se dina skärmbilder.", a.centerX(), a.centerY() + dp(36f), v.text)
+
         }
         cards.forEachIndexed { i, cd ->
             if (cd.x.isNaN()) { cd.x = cd.tx; cd.y = cd.ty }
@@ -204,6 +212,7 @@ internal class ClipPanel(private val v: KeyboardView) {
             MotionEvent.ACTION_DOWN -> {
                 x0 = e.x; y0 = e.y; lastY = e.y; lastT = now(); vel = 0f
                 swiping = false; scrolling = false; longFired = false
+                headerHits.firstOrNull { it.first == "perm" && it.second.contains(e.x, e.y) }?.let { headerPressed = "perm"; v.invalidate(); return }
                 if (e.y < v.keysTop) { headerPressed = headerHits.firstOrNull { it.second.contains(e.x, e.y) }?.first; v.invalidate(); return }
                 pressed = cards.firstOrNull { cd ->
                     cd.outAt == 0L && RectF(cd.x, a.top + cd.y - scroll, cd.x + cd.w, a.top + cd.y - scroll + cd.h).contains(e.x, e.y)
@@ -235,6 +244,7 @@ internal class ClipPanel(private val v: KeyboardView) {
                 headerPressed?.let { id -> headerPressed = null
                     if (e.actionMasked == MotionEvent.ACTION_UP && headerHits.any { it.first == id && it.second.contains(e.x, e.y) }) when (id) {
                         "close" -> v.playExit { v.closePanel() }
+                        "perm" -> { v.closePanel(); v.listener.onSettings(true) }
                         "clear" -> { cards.filter { !it.clip.pinned }.forEachIndexed { i, cd -> cd.outAt = now() + i * 25; cd.outDir = if (i % 2 == 0) -1f else 1f }
                             Clips.clearUnpinned(v.context); v.listener.feedback(true) }
                     }

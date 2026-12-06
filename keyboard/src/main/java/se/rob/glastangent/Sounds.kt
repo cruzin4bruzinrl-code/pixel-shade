@@ -33,7 +33,7 @@ object Sounds {
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
         ids = IntArray(4) { kind ->
-            val f = File(ctx.cacheDir, "snd3_${style}_$kind.wav")
+            val f = File(ctx.cacheDir, "snd4_${style}_$kind.wav")
             if (!f.exists()) writeWav(f, synth(style, kind))
             p.load(f.path, 1)
         }
@@ -58,8 +58,9 @@ object Sounds {
 
     private fun synth(style: Int, kind: Int): ShortArray {
         val rnd = java.util.Random(31L * style + kind)
-        val pitch = when (kind) { DEL -> 0.8; SPACE -> 0.65; ENTER -> 0.75; else -> 1.0 }
-        val base = doubleArrayOf(0.04, 0.07, 0.08, 0.09, 0.06, 0.07, 0.16, 0.06, 0.12, 0.05, 0.22, 0.06, 0.18, 0.26, 0.09, 0.10, 0.12, 0.08, 0.06, 0.05)[style.coerceIn(0, 19)]
+        val pitch = if (style == 0) when (kind) { DEL -> 0.86; SPACE -> 0.76; ENTER -> 0.8; else -> 1.0 }
+            else when (kind) { DEL -> 0.8; SPACE -> 0.65; ENTER -> 0.75; else -> 1.0 }
+        val base = doubleArrayOf(0.028, 0.07, 0.08, 0.09, 0.06, 0.07, 0.16, 0.06, 0.12, 0.05, 0.22, 0.06, 0.18, 0.26, 0.09, 0.10, 0.12, 0.08, 0.06, 0.05)[style.coerceIn(0, 19)]
         val dur = base * (if (kind == SPACE || kind == ENTER) 1.3 else 1.0)
         val n = (SR * dur).toInt()
         val out = DoubleArray(n)
@@ -126,16 +127,19 @@ object Sounds {
                 17 -> { val f = 1900 * pitch + 9000 * t; sin(2 * PI * f * t) * exp(-t * 60) * 0.9 }                    // raindrop
                 18 -> { lp2 += (noise - lp2) * 0.85; (noise - lp2) * exp(-t * 110) * 0.7 }                             // pencil scratch
                 19 -> noise * exp(-t * 520) + sin(2 * PI * 1800 * pitch * t) * exp(-t * 160) * 0.35                    // finger snap
-                else -> { // Pixel: soft, short filtered tick
-                    lp += (noise - lp) * 0.3
-                    lp * exp(-t * 260) * 0.8 + sin(2 * PI * 900 * pitch * t) * exp(-t * 300) * 0.25
+                else -> { // Pixel: a tiny, bright, quiet tick
+                    lp += (noise - lp) * 0.45
+                    val hp = noise - lp
+                    hp * exp(-t * 650) * 0.45 + sin(2 * PI * 2900 * pitch * t) * exp(-t * 420) * 0.35 +
+                        sin(2 * PI * 1450 * pitch * t) * exp(-t * 360) * 0.18
                 }
             }
         }
         for (i in 0 until minOf(40, n)) out[i] *= i / 40.0
         for (i in 0 until minOf(200, n)) out[n - 1 - i] *= i / 200.0
         val peak = out.maxOf { kotlin.math.abs(it) }.coerceAtLeast(1e-6)
-        return ShortArray(n) { (out[it] / peak * 0.85 * Short.MAX_VALUE).toInt().toShort() }
+        val level = if (style == 0) 0.45 else 0.75      // the Pixel tick is deliberately quiet
+        return ShortArray(n) { (out[it] / peak * level * Short.MAX_VALUE).toInt().toShort() }
     }
 
     private fun writeWav(f: File, pcm: ShortArray) {

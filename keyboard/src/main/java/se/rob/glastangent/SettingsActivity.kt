@@ -33,6 +33,8 @@ class SettingsActivity : Activity() {
         super.onCreate(savedInstanceState)
         Pal.refresh(this)
         actionBar?.hide()
+        if (intent?.getBooleanExtra("askShots", false) == true && !Shots.allowed(this))
+            requestPermissions(arrayOf(android.Manifest.permission.READ_MEDIA_IMAGES), 77)
         window.statusBarColor = bg; window.navigationBarColor = bg
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16f), dp(28f), dp(16f), dp(40f)) }
         setContentView(ScrollView(this).apply { setBackgroundColor(bg); addView(list) })

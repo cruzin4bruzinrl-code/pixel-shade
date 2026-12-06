@@ -16,15 +16,20 @@ object Gemini {
     class Action(val id: String, val label: String, val prompt: String, val insert: Boolean = false, val lang: String? = null)
 
     val actions = listOf(
+        Action("proof", "Korrekturläs", "Rätta stavning, grammatik och skiljetecken. Ändra inget annat."),
         Action("better", "Förbättra", "Förbättra texten: tydligare, bättre flyt och korrekt grammatik. Behåll språk, ton och betydelse."),
-        Action("spell", "Rätta stavning", "Rätta bara stavning, grammatik och skiljetecken. Ändra inget annat."),
         Action("short", "Kortare", "Gör texten kortare och mer koncis utan att tappa det viktiga. Behåll språket."),
-        Action("formal", "Mer formell", "Skriv om texten i en mer formell och professionell ton. Behåll språket."),
-        Action("warm", "Vänligare", "Skriv om texten så att den låter varmare och vänligare. Behåll språket."),
-        Action("emoji", "Lägg till emojis", "Lägg till några passande emojis i texten utan att ändra orden."),
+        Action("long", "Längre", "Utveckla texten lite med mer detaljer, behåll ton och språk."),
+        Action("pro", "Professionell", "Skriv om texten i en professionell ton. Behåll språket."),
+        Action("casual", "Avslappnad", "Skriv om texten i en avslappnad, vardaglig ton. Behåll språket."),
+        Action("polite", "Artig", "Skriv om texten så att den blir artig och vänlig. Behåll språket."),
+        Action("social", "Sociala medier", "Skriv om texten som ett engagerande inlägg för sociala medier med några passande hashtags. Behåll språket."),
+        Action("emoji", "Emojis", "Lägg till passande emojis i texten utan att ändra orden."),
+        Action("sum", "Sammanfatta", "Sammanfatta texten kort på samma språk som texten.", insert = true),
+        Action("bullets", "Punktlista", "Gör om texten till en tydlig punktlista på samma språk."),
         Action("reply", "Föreslå svar", "Texten är ett meddelande jag har fått. Skriv ett kort, naturligt svar på samma språk som meddelandet.", insert = true),
-        Action("sum", "Sammanfatta", "Sammanfatta texten kort, i punktform, på samma språk som texten.", insert = true),
     )
+    val compose = Action("compose", "Komponera", "Skriv en färdig text enligt beskrivningen nedan, på samma språk som beskrivningen om inget annat anges.", insert = true)
 
     val languages = listOf("Svenska", "Engelska", "Spanska", "Tyska", "Franska", "Italienska", "Polska", "Finska",
         "Arabiska", "Persiska", "Turkiska", "Ryska", "Ukrainska", "Somaliska", "Kinesiska", "Japanska")

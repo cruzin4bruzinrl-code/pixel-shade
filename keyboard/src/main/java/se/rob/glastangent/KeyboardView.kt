@@ -37,6 +37,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fun onEmoji(s: String)
         fun onPaste()
         fun onSettings()
+        fun onSettings(askShots: Boolean) { onSettings() }
         fun onCycleTheme()
         fun onHide()
         fun onPickIme()
@@ -48,6 +49,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fun prior(): Map<Char, Float>? = null
         fun clipPaste(text: String) {}
         fun clipPasteImage(uri: String) {}
+        fun composeStart() {}
+        fun composeSend() {}
+        fun composeCancel() {}
         fun onCursorV(steps: Int) {}
         // Gemini panel
         fun geminiRun(action: Gemini.Action, text: String)
@@ -441,7 +445,6 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 emActive = true; emScrolling = false; emVel = 0f; emTarget = Float.NaN
                 emDownX = e.x; emDownY = e.y; emLastY = e.y; emLastT = now()
                 pressedEmoji = emojiAt(e.x, e.y)
-                if (pressedEmoji != null) { l.feedback(); l.sound(Sounds.KEY) }
                 invalidate(); return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -461,7 +464,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 if (!emActive) return false
                 emActive = false
                 val em = pressedEmoji; pressedEmoji = null
-                if (!emScrolling) { emVel = 0f; if (em != null && e.actionMasked == MotionEvent.ACTION_UP) l.onEmoji(em) }
+                if (!emScrolling) { emVel = 0f; if (em != null && e.actionMasked == MotionEvent.ACTION_UP) { l.feedback(); l.sound(Sounds.KEY); l.onEmoji(em) } }
                 emScrolling = false
                 invalidate(); return true
             }
@@ -856,6 +859,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         p.quadTo(cx - k, cy - k, cx, cy - r)
         p.close()
         c.save(); c.rotate(spin, cx, cy)
+        fill.color = Color.WHITE   // reset: a leftover translucent colour would fade the gradient
         fill.shader = LinearGradient(cx - r, cy + r, cx + r, cy - r,
             intArrayOf(0xFF4285F4.toInt().mul(a), 0xFF9B72CB.toInt().mul(a), 0xFFD96570.toInt().mul(a)), null, Shader.TileMode.CLAMP)
         c.drawPath(p, fill)
@@ -877,6 +881,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (mode == Mode.CLIP) { clip.drawHeader(c, t); return }
         if (mode == Mode.TOOLS) { tools.drawHeader(c, t); return }
         if (soundPanel) { drawSoundPanel(c); return }
+        composeText?.let { drawCompose(c, it); return }
         val sp = ease(prog(stripAt, 180))
         val showSug = mode != Mode.EMOJI && suggestions.isNotEmpty()
         val showOldSug = mode != Mode.EMOJI && oldSuggestions.isNotEmpty()
@@ -961,6 +966,35 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             "kbd" -> icon(c, Ic.KEYBOARD, cx, cy, 22f, col, false)
             "hide" -> icon(c, Ic.HIDE, cx, cy, 22f, col, false)
         }
+    }
+
+    private fun drawCompose(c: Canvas, txt: String) {
+        val h = stripH; val L = kbL + side + dp(4f); val R = kbR - side - dp(4f)
+        val close = RectF(L, 0f, L + dp(40f), h)
+        val send = RectF(R - dp(44f), dp(4f), R, h - dp(4f))
+        val pill = RectF(close.right + dp(2f), dp(6f), send.left - dp(6f), h - dp(6f))
+        stripSlots += "c:close" to close; stripSlots += "c:send" to send
+        icon(c, Ic.CLOSE, close.centerX(), close.centerY(), 20f, t.modText, false)
+        fill.color = t.mod; c.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, fill)
+        Fx.glow(c, RectF(pill).apply { inset(-dp(1f), -dp(1f)) }, (now() % 600000) / 1000f, 0.55f, pill.height() / 2 + dp(1f), dp(5f))
+        animating = true
+        sparkle(c, pill.left + dp(18f), pill.centerY(), dp(16f), 0f)
+        text.textAlign = Paint.Align.LEFT; text.typeface = gsf; text.textSize = dp(14.5f)
+        val shown = if (txt.isEmpty()) "Beskriv vad Gemini ska skriva…" else txt
+        text.color = if (txt.isEmpty()) t.hint else t.text
+        val avail = pill.width() - dp(44f)
+        // show the end of what you type, like a text field
+        var disp = shown
+        while (disp.length > 1 && text.measureText(disp) > avail) disp = disp.substring(1)
+        c.drawText(disp, pill.left + dp(34f), pill.centerY() + dp(5f), text)
+        if (txt.isNotEmpty() && (now() / 500) % 2 == 0L) {
+            fill.color = t.accent; val cx = pill.left + dp(34f) + text.measureText(disp) + dp(2f)
+            c.drawRect(cx, pill.centerY() - dp(9f), cx + dp(1.5f), pill.centerY() + dp(9f), fill)
+        }
+        text.textAlign = Paint.Align.CENTER
+        fill.color = if (txt.isNotEmpty()) t.accent else t.mod
+        c.drawCircle(send.centerX(), send.centerY(), dp(18f), fill)
+        icon(c, Ic.SEND, send.centerX(), send.centerY(), 18f, if (txt.isNotEmpty()) t.accentText else t.hint, false)
     }
 
     private fun drawSoundPanel(c: Canvas) {
@@ -1142,7 +1176,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val kr = previewKR ?: return
         if (popup != null) return
         val inP = ease(prog(previewDown, 70))
-        val outP = if (previewUp != 0L) prog(previewUp, 130) else 0f
+        val outP = if (previewUp != 0L) ease(prog(previewUp, 120)) else 0f
         if (outP >= 1f) { previewKR = null; return }
         animating = animating || inP < 1f || previewUp != 0L
         val a = inP * (1f - outP)
@@ -1152,9 +1186,10 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val top = max(dp(2f), r.top - bh - dp(4f))
         val b = RectF(left, top, left + bw, top + bh)
         c.save()
-        val s = 0.75f + 0.25f * inP
+        // grows out of the key, and on release shrinks back down into it (no fade in mid-air)
+        val s = (0.75f + 0.25f * inP) * (1f - 0.45f * outP)
+        c.translate(0f, (r.centerY() - b.centerY()) * 0.85f * outP)
         c.scale(s, s, b.centerX(), b.bottom)
-        c.translate(0f, -dp(4f) * outP)
         fill.color = t.popup.mul(a)
         fill.setShadowLayer(dp(6f), 0f, dp(2f), Color.BLACK.alpha((64 * a).toInt()))
         c.drawRoundRect(b, dp(12f), dp(12f), fill)
@@ -1221,6 +1256,12 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         mode = Mode.GEMINI
     }
     fun geminiResult(result: String?, error: String?) = gem.result(result, error)
+    /** Shows Gemini working on a composed text, then its result with "Infoga". */
+    fun geminiCompose(prompt: String) { gem.composeRun(prompt); mode = Mode.GEMINI }
+
+    /** Komponera: while set, the strip is a prompt field and typing goes into it. */
+    var composeText: String? = null
+        set(v) { field = v; stripAt = now(); invalidate() }
     fun closeGemini() { mode = Mode.LETTERS; l.onModeChanged() }
     internal fun requestFrame() = postInvalidateOnAnimation()
     internal val listener get() = l
@@ -1651,6 +1692,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     }
 
     private fun stripTap(s: String) {
+        if (s == "c:send") { l.composeSend(); return }
+        if (s == "c:close") { l.composeCancel(); return }
         if (s.startsWith("s:")) { l.onSuggestion(s.substring(2)); return }
         if (s == "r:chip") {
             val rc = recent ?: return
@@ -1723,6 +1766,12 @@ internal class GeminiPanel(private val v: KeyboardView) {
     }
 
     private fun go(p: Phase) { phase = p; phaseAt = now(); scroll = 0f; v.invalidate() }
+
+    fun composeRun(prompt: String) {
+        sources = listOf("Beskrivning" to prompt); src = 0; result = ""; error = ""; scroll = 0f
+        openAt = SystemClock.uptimeMillis(); action = Gemini.compose; go(Phase.LOADING)
+        v.listener.geminiRun(Gemini.compose, prompt)
+    }
 
     fun result(r: String?, e: String?) {
         if (phase != Phase.LOADING) return
@@ -1844,7 +1893,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
 
     private fun chips(c: Canvas, t: KbTheme, box: RectF) {
         var y = box.top + dp(4f)
-        val chipH = dp(40f)
+        val chipH = dp(36f)
         // source selector
         if (sources.size > 1) {
             var x = box.left
@@ -1868,12 +1917,12 @@ internal class GeminiPanel(private val v: KeyboardView) {
             v.text.textAlign = Paint.Align.CENTER
             y += dp(32f)
         }
-        val items = listOf("screentr" to "Översätt skärmen") + Gemini.actions.take(2).map { it.id to it.label } +
-            ("tr" to "Översätt text…") + Gemini.actions.drop(2).map { it.id to it.label } + ("screen" to "Fråga om skärmen")
+        val items = listOf("compose" to "Komponera…") + Gemini.actions.map { it.id to it.label } +
+            listOf("tr" to "Översätt text…", "screentr" to "Översätt skärmen", "screen" to "Fråga om skärmen")
         var x = box.left
-        v.text.typeface = v.gsfMed; v.text.textSize = dp(14.5f)
+        v.text.typeface = v.gsfMed; v.text.textSize = dp(13.5f)
         items.forEachIndexed { i, (id, label) ->
-            val w = v.text.measureText(label) + dp(34f) + (if (id == "screen" || id == "screentr") dp(20f) else 0f)
+            val w = v.text.measureText(label) + dp(28f) + (if (id == "screen" || id == "screentr" || id == "compose") dp(20f) else 0f)
             if (x + w > box.right) { x = box.left; y += chipH + dp(8f) }
             if (y + chipH > box.bottom) return@forEachIndexed
             val p = ease(((now() - phaseAt - i * 35).toFloat() / 260f).coerceIn(0f, 1f))
@@ -1882,7 +1931,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
             c.drawRoundRect(r, chipH / 2, chipH / 2, v.fill)
             if (t.glass == 2) v.liquidRim(c, r, chipH / 2, false, p)
             v.text.color = (if (pressed == "a:$id") t.accentText else t.modText).let { it.alpha(((it ushr 24) * p).toInt()) }
-            if (id == "screen" || id == "screentr") {
+            if (id == "screen" || id == "screentr" || id == "compose") {
                 v.sparkle(c, r.left + dp(18f), r.centerY(), dp(14f), 0f, p)
                 c.drawText(label, r.centerX() + dp(10f), r.centerY() + dp(5f), v.text)
             } else c.drawText(label, r.centerX(), r.centerY() + dp(5f), v.text)
@@ -1962,6 +2011,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
             id.startsWith("src:") -> { src = id.substring(4).toInt(); go(Phase.SCAN) }
             id == "a:screen" || id == "b:screen" -> { v.closeGemini(); l.geminiScreen() }
             id == "a:screentr" -> { langForScreen = true; go(Phase.LANG) }
+            id == "a:compose" -> { v.closeGemini(); l.composeStart() }
             id == "a:tr" -> { if (sources.getOrNull(src)?.second.isNullOrBlank()) return; langForScreen = false; go(Phase.LANG) }
             id.startsWith("l:") -> {
                 val lang = id.substring(2)

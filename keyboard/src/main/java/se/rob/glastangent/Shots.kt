@@ -36,7 +36,8 @@ object Shots {
         try {
             c.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_ADDED),
-                "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?", arrayOf("%Screenshot%"),
+                "(${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Images.Media.BUCKET_DISPLAY_NAME} LIKE ? OR ${MediaStore.Images.Media.DISPLAY_NAME} LIKE ?)",
+                arrayOf("%Screenshot%", "%Screenshot%", "Screenshot%"),
                 "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { cur ->
                 while (cur.moveToNext() && out.size < limit) {
                     val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cur.getLong(0)).toString()
