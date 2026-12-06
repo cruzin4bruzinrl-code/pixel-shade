@@ -47,6 +47,12 @@ object Backdrop {
 
     fun available() = BackdropService.instance != null
 
+    /** A plain screenshot (no blur) for reading the screen; null if the service is off or it failed. */
+    fun fullShot(done: (Bitmap?) -> Unit) {
+        val svc = BackdropService.instance ?: return done(null)
+        svc.shot { b -> main.post { done(b) } }
+    }
+
     fun capture(done: () -> Unit) {
         val svc = BackdropService.instance ?: return
         if (busy) return

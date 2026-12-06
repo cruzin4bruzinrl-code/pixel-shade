@@ -29,6 +29,31 @@ object Gemini {
         Action("bullets", "Punktlista", "Gör om texten till en tydlig punktlista på samma språk."),
         Action("reply", "Föreslå svar", "Texten är ett meddelande jag har fått. Skriv ett kort, naturligt svar på samma språk som meddelandet.", insert = true),
     )
+    val summary = Action("ssum", "Sammanfattning", "Texten kommer från en skärmdump av en mobilskärm. Sammanfatta det viktigaste i högst tre korta punkter på svenska. Ignorera menyer och knappar.", insert = true)
+    fun lengthAction(level: Int) = Action("len$level", listOf("Mycket kort", "Kortare", "", "Längre", "Mycket längre")[level + 2],
+        when (level) {
+            -2 -> "Korta ner texten kraftigt till det absolut viktigaste, högst en mening."
+            -1 -> "Gör texten kortare och mer koncis."
+            1 -> "Gör texten längre och lite mer utvecklad."
+            else -> "Gör texten betydligt längre och mer detaljerad."
+        } + " Behåll språk och ton.")
+
+    /** Three reply suggestions (short, kind, fun) for the chat that is visible on the screen. */
+    fun replies(ctx: Context, chat: String, done: (List<String>?, String?) -> Unit) {
+        val key = Prefs.geminiKey(ctx)
+        if (key.isEmpty()) { done(null, "nokey"); return }
+        Thread {
+            val prompt = "Här är texten som syns på en mobilskärm i en chatt (läst med OCR, kan vara rörig). Lista ut vad det senaste " +
+                "meddelandet från den andra personen är och föreslå tre svar på samma språk som chatten: ett kort, ett vänligt och ett roligt. " +
+                "Svara ENBART med en JSON-lista med tre strängar.\n\n" + chat.take(6000)
+            val parts = JSONArray().put(JSONObject().put("text", prompt))
+            val r = withModels(ctx, key) { m -> call(key, m, parts, json = true, system = null) }
+            val list = try { r.first?.let { val a = JSONArray(it.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
+                List(a.length()) { i -> a.getString(i) }.filter { it.isNotBlank() }.take(3) } } catch (_: Exception) { null }
+            main.post { if (!list.isNullOrEmpty()) done(list, null) else done(null, r.second ?: "Kunde inte läsa svaret från Gemini.") }
+        }.start()
+    }
+
     val compose = Action("compose", "Komponera", "Skriv en färdig text enligt beskrivningen nedan, på samma språk som beskrivningen om inget annat anges.", insert = true)
 
     val languages = listOf("Svenska", "Engelska", "Spanska", "Tyska", "Franska", "Italienska", "Polska", "Finska",

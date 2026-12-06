@@ -173,6 +173,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         kv?.saveBias()
         undoFix = null
         if (compose != null) composeCancel()
+        kv?.calChip = null
         dict.save()
         kv?.suggestions = emptyList()
         if (kv?.mode in listOf(KeyboardView.Mode.GEMINI, KeyboardView.Mode.CLIP, KeyboardView.Mode.TOOLS)) kv?.mode = KeyboardView.Mode.LETTERS
@@ -180,6 +181,8 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun onUpdateSelection(os: Int, oe: Int, ns: Int, ne: Int, cs: Int, ce: Int) {
         super.onUpdateSelection(os, oe, ns, ne, cs, ce)
+        if (kv?.liveLang != null) scheduleLive()
+        if (suggestOn) { kv?.removeCallbacks(calRun); kv?.postDelayed(calRun, 450) }
         updateShift(); updateSuggestions()
     }
 
@@ -274,6 +277,14 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun onEnter() {
         if (compose != null) { composeSend(); return }
+        // chat translation: send the translated text
+        if (kv?.liveLang != null && !kv!!.livePreview.isBlank() && !kv!!.livePreview.startsWith("Hämtar")) {
+            liveApply(); kv?.postDelayed({ doEnter() }, 60); return
+        }
+        doEnter()
+    }
+
+    private fun doEnter() {
         val ic = currentInputConnection ?: return
         val ei = info
         if (learnOn) currentWord().takeIf { it.isNotEmpty() }?.let { dict.learn(it) }
@@ -504,6 +515,84 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun geminiCopy(text: String) {
         getSystemService(ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Gemini", text))
+    }
+
+    // ---- Gemini reading the screen (needs the backdrop service; no screen-share dialog) ----
+    override fun geminiScreenTask(kind: String) {
+        val v = kv ?: return
+        if (!Backdrop.available()) { v.geminiResult(null, "screenoff"); return }
+        val loc = IntArray(2); v.getLocationOnScreen(loc)
+        Backdrop.fullShot { bmp ->
+            if (bmp == null) { kv?.geminiResult(null, "Kunde inte läsa skärmen."); return@fullShot }
+            // only what is above the keyboard
+            val cut = loc[1].coerceIn(1, bmp.height)
+            val top = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, cut)
+            val sb = (resources.getDimensionPixelSize(resources.getIdentifier("status_bar_height", "dimen", "android")) * 1.1f).toInt()
+            Local.read(top, sb) { found ->
+                val text = found?.sortedBy { it.box.top }?.joinToString("\n") { it.text }.orEmpty()
+                if (text.isBlank()) { kv?.geminiResult(null, "Hittade ingen text på skärmen."); return@read }
+                if (kind == "reply") Gemini.replies(this, text) { list, err -> if (list != null) kv?.geminiReplies(list) else kv?.geminiResult(null, err) }
+                else Gemini.run(this, Gemini.summary, text) { r, e -> kv?.geminiResult(r, e) }
+            }
+        }
+    }
+
+    override fun openA11y() {
+        requestHideSelf(0)
+        try { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { }
+    }
+
+    // ---- live chat translation: on-device, updates as you type ----
+    private val liveRun = Runnable { runLive() }
+    private var liveSeq = 0
+    override fun liveTranslateToggle() {
+        val v = kv ?: return
+        if (v.liveLang == null) { v.liveLang = Prefs.chatLang(this); v.livePreview = ""; scheduleLive() }
+        else { v.liveLang = null; v.livePreview = "" }
+    }
+    override fun setChatLang(lang: String) {
+        Prefs.setChatLang(this, lang)
+        kv?.liveLang = lang; kv?.livePreview = ""; scheduleLive()
+    }
+    private fun scheduleLive() { kv?.removeCallbacks(liveRun); kv?.postDelayed(liveRun, 110) }
+    private fun runLive() {
+        val v = kv ?: return
+        val lang = v.liveLang ?: return
+        val txt = fieldText()?.trim().orEmpty()
+        if (txt.isEmpty()) { v.livePreview = ""; return }
+        val my = ++liveSeq
+        Local.fast(txt, lang) { out -> if (my == liveSeq) kv?.livePreview = out ?: "Hämtar språkpaket (bara första gången)…" }
+    }
+    /** Replaces what you wrote with the translation. */
+    override fun liveApply() {
+        val v = kv ?: return
+        val p = v.livePreview
+        if (p.isBlank() || p.startsWith("Hämtar")) return
+        val ic = currentInputConnection ?: return
+        ic.beginBatchEdit(); ic.performContextMenuAction(android.R.id.selectAll); ic.commitText(p, 1); ic.endBatchEdit()
+        v.livePreview = ""
+    }
+
+    // ---- calendar chip ----
+    private val calRun = Runnable { checkDate() }
+    private var calDismissed = ""
+    private fun checkDate() {
+        val txt = fieldText()?.takeLast(300).orEmpty()
+        val hit = if (txt.length >= 3) DateFind.find(txt) else null
+        kv?.calChip = hit?.takeIf { it.label != calDismissed }
+    }
+    override fun addToCalendar(hit: DateFind.Hit) {
+        calDismissed = hit.label
+        val title = fieldText()?.trim()?.take(80).orEmpty().ifEmpty { "Händelse" }
+        requestHideSelf(0)
+        try {
+            startActivity(Intent(Intent.ACTION_INSERT).setData(android.provider.CalendarContract.Events.CONTENT_URI)
+                .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, hit.start.timeInMillis)
+                .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, hit.start.timeInMillis + 3_600_000)
+                .putExtra(android.provider.CalendarContract.EXTRA_EVENT_ALL_DAY, !hit.hasTime)
+                .putExtra(android.provider.CalendarContract.Events.TITLE, title)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) { android.widget.Toast.makeText(this, "Hittade ingen kalenderapp", android.widget.Toast.LENGTH_SHORT).show() }
     }
 
     override fun geminiScanScreen() {

@@ -42,6 +42,8 @@ object Prefs {
     fun setTools(c: Context, v: List<String>) = sp(c).edit().putString("tools", v.joinToString(",")).apply()
     fun clipHistory(c: Context) = b(c, "clipHistory", true)
     fun setClipHistory(c: Context, v: Boolean) = setB(c, "clipHistory", v)
+    fun chatLang(c: Context) = sp(c).getString("chatLang", "Engelska")!!
+    fun setChatLang(c: Context, v: String) = sp(c).edit().putString("chatLang", v).apply()
     fun rollRows(c: Context) = b(c, "rollRows", false)
     fun setRollRows(c: Context, v: Boolean) = setB(c, "rollRows", v)
     fun smartRoll(c: Context) = b(c, "smartRoll", true)

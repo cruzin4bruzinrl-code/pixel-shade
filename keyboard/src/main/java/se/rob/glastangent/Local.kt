@@ -24,6 +24,39 @@ object Local {
 
     fun supported(lang: String) = codes[lang]?.let { TranslateLanguage.fromLanguageTag(it) } != null
 
+    private var fastKey = ""
+    private var fastTr: com.google.mlkit.nl.translate.Translator? = null
+    private var fastReady = false
+    private var srcCache: String? = null
+
+    /**
+     * Instant translation while you type: one cached on-device translator, source language detected
+     * once and remembered. Calls back with null if the language pack is still downloading.
+     */
+    fun fast(text: String, lang: String, done: (String?) -> Unit) {
+        val target = codes[lang]?.let { TranslateLanguage.fromLanguageTag(it) } ?: return done(null)
+        fun go(src: String) {
+            if (src == target) { done(text); return }
+            val key = "$src>$target"
+            if (key != fastKey) {
+                fastTr?.close(); fastReady = false; fastKey = key
+                fastTr = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(target).build())
+                fastTr!!.downloadModelIfNeeded(DownloadConditions.Builder().build()).addOnSuccessListener { fastReady = true }
+            }
+            val tr = fastTr ?: return done(null)
+            if (!fastReady) { tr.downloadModelIfNeeded().addOnSuccessListener { fastReady = true; tr.translate(text).addOnSuccessListener { done(it) } }; return }
+            tr.translate(text).addOnSuccessListener { done(it) }.addOnFailureListener { done(null) }
+        }
+        val s0 = srcCache
+        if (s0 != null && text.length < 25) go(s0)
+        else LanguageIdentification.getClient().identifyLanguage(text).addOnCompleteListener { t ->
+            val code = t.result?.takeIf { t.isSuccessful && it != "und" }?.let { TranslateLanguage.fromLanguageTag(it) }
+            val src = code ?: s0 ?: TranslateLanguage.SWEDISH
+            srcCache = src
+            go(src)
+        }
+    }
+
     /** OCR: text blocks with their position on the bitmap. */
     fun read(bmp: Bitmap, minTop: Int, done: (List<Found>?) -> Unit) {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromBitmap(bmp, 0))

@@ -51,6 +51,13 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fun clipPasteImage(uri: String) {}
         fun composeStart() {}
         fun geminiScanScreen() {}
+        /** "reply" or "summary": read the screen and let Gemini work on it. */
+        fun geminiScreenTask(kind: String) {}
+        fun liveTranslateToggle() {}
+        fun liveApply() {}
+        fun setChatLang(lang: String) {}
+        fun addToCalendar(hit: DateFind.Hit) {}
+        fun openA11y() {}
         fun composeSend() {}
         fun composeCancel() {}
         fun onCursorV(steps: Int) {}
@@ -883,18 +890,70 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (mode == Mode.TOOLS) { tools.drawHeader(c, t); return }
         if (soundPanel) { drawSoundPanel(c); return }
         composeText?.let { drawCompose(c, it); return }
+        liveLang?.let { drawLive(c, it); return }
         val sp = ease(prog(stripAt, 180))
         val showSug = mode != Mode.EMOJI && suggestions.isNotEmpty()
         val showOldSug = mode != Mode.EMOJI && oldSuggestions.isNotEmpty()
         if (sp < 1f) {
             if (showOldSug) drawSuggestions(c, oldSuggestions, 1f - sp, false) else drawToolbar(c, 1f - sp, false)
         }
-        if (showSug) drawSuggestions(c, suggestions, sp, true) else drawToolbar(c, sp, true)
+        val cal = calChip
+        if (cal != null && showSug) {
+            val cw = drawCalChip(c, cal, kbL + side + dp(4f))
+            drawSuggestions(c, suggestions.take(2), sp, true, cw + dp(6f))
+        } else if (showSug) drawSuggestions(c, suggestions, sp, true) else drawToolbar(c, sp, true)
     }
 
-    private fun drawSuggestions(c: Canvas, list: List<String>, a: Float, live: Boolean) {
+    /** "Lägg i kalendern" chip: pops in when what you write contains a date or time. Returns its right edge. */
+    private fun drawCalChip(c: Canvas, hit: DateFind.Hit, x: Float): Float {
+        val ip = ease(prog(calAt, 340)); if (ip < 1f) animating = true
+        val h = stripH
+        text.typeface = gsfMed; text.textSize = dp(13.5f)
+        val w = text.measureText(hit.label) + dp(46f)
+        val r = RectF(x, dp(7f) + (1f - ip) * dp(10f), x + w, h - dp(7f) + (1f - ip) * dp(10f))
+        stripSlots += "cal" to r
+        fill.color = (if (pressedSlot == "cal") t.accent else t.accent.alpha(70)).mul(ip)
+        c.drawRoundRect(r, r.height() / 2, r.height() / 2, fill)
+        icon(c, Ic.EVENT, r.left + dp(18f), r.centerY(), 17f, (if (pressedSlot == "cal") t.accentText else t.text).mul(ip), false)
+        text.textAlign = Paint.Align.LEFT; text.color = (if (pressedSlot == "cal") t.accentText else t.text).mul(ip)
+        c.drawText(hit.label, r.left + dp(34f), r.centerY() + dp(5f), text)
+        text.textAlign = Paint.Align.CENTER
+        return r.right
+    }
+
+    /** Chat translation bar: language pill, live translation of your text (tap to use it), stop. */
+    private fun drawLive(c: Canvas, lang: String) {
+        val h = stripH; val L = kbL + side + dp(4f); val R = kbR - side - dp(4f)
+        val ip = ease(prog(stripAt, 260)); if (ip < 1f) animating = true
+        text.typeface = gsfMed; text.textSize = dp(13f)
+        val pillW = text.measureText(lang) + dp(46f)
+        val pill = RectF(L, dp(7f), L + pillW, h - dp(7f))
+        val close = RectF(R - dp(40f), 0f, R, h)
+        val prev = RectF(pill.right + dp(6f), dp(5f), close.left - dp(4f), h - dp(5f))
+        stripSlots += "live:lang" to pill; stripSlots += "live:stop" to close; stripSlots += "live:apply" to prev
+        fill.color = t.accent.mul(ip); c.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, fill)
+        icon(c, Ic.GLOBE, pill.left + dp(16f), pill.centerY(), 16f, t.accentText.mul(ip), false)
+        text.textAlign = Paint.Align.LEFT; text.color = t.accentText.mul(ip)
+        c.drawText(lang, pill.left + dp(30f), pill.centerY() + dp(4.5f), text)
+        // preview: the newest translation slides in softly
+        val pp = ease(prog(livePreviewAt, 200)); if (pp < 1f) animating = true
+        fill.color = (if (pressedSlot == "live:apply") t.pressed else t.mod).mul(ip)
+        c.drawRoundRect(prev, prev.height() / 2, prev.height() / 2, fill)
+        text.typeface = gsf; text.textSize = dp(14.5f)
+        val s = if (livePreview.isEmpty()) "Skriv på svenska – översättningen syns här" else livePreview
+        text.color = (if (livePreview.isEmpty()) t.hint else t.text).mul(ip * (0.4f + 0.6f * pp))
+        var disp = s
+        val avail = prev.width() - dp(24f)
+        if (livePreview.isNotEmpty()) while (disp.length > 1 && text.measureText(disp) > avail) disp = disp.substring(1)
+        else disp = TextUtils.ellipsize(s, text, avail, TextUtils.TruncateAt.END).toString()
+        c.drawText(disp, prev.left + dp(12f), prev.centerY() + dp(5f) + (1f - pp) * dp(4f), text)
+        text.textAlign = Paint.Align.CENTER
+        icon(c, Ic.CLOSE, close.centerX(), close.centerY(), 20f, t.modText.mul(ip), false)
+    }
+
+    private fun drawSuggestions(c: Canvas, list: List<String>, a: Float, live: Boolean, leftX: Float = -1f) {
         if (a <= 0.01f) return
-        val h = stripH; val w = kbR; val L = kbL
+        val h = stripH; val w = kbR; val L = if (leftX >= 0f) leftX - side else kbL
         val order = when (list.size) { 1 -> listOf(-1, 0, -1); 2 -> listOf(1, 0, -1); else -> listOf(1, 0, 2) }
         val sw = (w - L - 2 * side) / 3f
         val dy = (1f - a) * dp(6f) * (if (live) 1f else -1f)
@@ -1259,6 +1318,18 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     fun geminiResult(result: String?, error: String?) = gem.result(result, error)
     /** Shows Gemini working on a composed text, then its result with "Infoga". */
     fun geminiCompose(prompt: String) { gem.composeRun(prompt); mode = Mode.GEMINI }
+
+    /** Live chat translation: target language while active, and the latest translation of what you typed. */
+    var liveLang: String? = null
+        set(v) { field = v; stripAt = now(); invalidate() }
+    var livePreview = ""
+        set(v) { if (field != v) { field = v; livePreviewAt = now(); invalidate() } }
+    private var livePreviewAt = 0L
+    var calChip: DateFind.Hit? = null
+        set(v) { if (field?.label != v?.label) { field = v; calAt = now(); invalidate() } }
+    private var calAt = 0L
+    fun geminiReplies(list: List<String>) = gem.replies(list)
+    fun openGeminiLang() { gem.openChatLang(); mode = Mode.GEMINI }
 
     /** Komponera: while set, the strip is a prompt field and typing goes into it. */
     var composeText: String? = null
@@ -1694,6 +1765,10 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     private fun stripTap(s: String) {
         if (s == "c:send") { l.composeSend(); return }
+        if (s == "live:stop") { l.liveTranslateToggle(); return }
+        if (s == "live:apply") { l.liveApply(); return }
+        if (s == "live:lang") { openGeminiLang(); return }
+        if (s == "cal") { calChip?.let { l.addToCalendar(it) }; calChip = null; return }
         if (s == "c:close") { l.composeCancel(); return }
         if (s.startsWith("s:")) { l.onSuggestion(s.substring(2)); return }
         if (s == "r:chip") {
@@ -1738,8 +1813,16 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
  * text, action chips that float in, a shimmering "thinking" state and a reveal of the result.
  */
 internal class GeminiPanel(private val v: KeyboardView) {
-    private enum class Phase { SCAN, CHOOSE, FIX, LANG, LOADING, RESULT, ERROR }
+    private enum class Phase { SCAN, CHOOSE, FIX, LANG, LOADING, RESULT, ERROR, REPLIES }
     private var langForScreen = false
+    private var langForChat = false
+    private var replyList: List<String> = emptyList()
+    private var lenLevel = 0f
+    private var lenDrag = false
+    private val lenTrack = RectF()
+
+    fun replies(list: List<String>) { if (phase == Phase.LOADING) { replyList = list; go(Phase.REPLIES) } }
+    fun openChatLang() { sources = emptyList(); openAt = now(); langForScreen = false; langForChat = true; go(Phase.LANG) }
     private var phase = Phase.SCAN
     private var phaseAt = 0L
     private var openAt = 0L
@@ -1791,7 +1874,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
         val title = when (phase) {
             Phase.SCAN -> "Läser texten…"; Phase.LOADING -> action?.label ?: "Gemini"
             Phase.RESULT -> action?.label ?: "Gemini"; Phase.CHOOSE -> "Vad vill du göra?"
-            Phase.FIX -> "Fixa din text"; Phase.LANG -> "Välj språk"; else -> "Gemini"
+            Phase.FIX -> "Fixa din text"; Phase.LANG -> "Välj språk"; Phase.REPLIES -> "Välj ett svar"; else -> "Gemini"
         }
         c.drawText(title, v.side + dp(48f), h / 2 + dp(6f), v.text)
         v.text.textAlign = Paint.Align.CENTER
@@ -1831,6 +1914,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
             }
             Phase.CHOOSE -> tiles(c, t, box)
             Phase.FIX -> chips(c, t, box)
+            Phase.REPLIES -> bubbles(c, t, box)
             Phase.LANG -> langChips(c, t, box)
             Phase.LOADING -> {
                 card(c, t, box, 1f)
@@ -1857,11 +1941,16 @@ internal class GeminiPanel(private val v: KeyboardView) {
             }
             Phase.ERROR -> {
                 card(c, t, box, pp)
-                val msg = if (error == "nokey") "Lägg in din gratis Gemini-nyckel i Glastangents inställningar för att använda Gemini här.\n\n" +
-                    "Knappen Skärmen fungerar utan nyckel – den öppnar Gemini i Android." else error
+                val msg = when (error) {
+                    "nokey" -> "Lägg in din gratis Gemini-nyckel i Glastangents inställningar för att använda Gemini här.\n\n" +
+                        "Översätt skärmen och Kopiera text fungerar utan nyckel."
+                    "screenoff" -> "För att Gemini ska kunna läsa skärmen: slå på \"Glastangent – glasbakgrund\" under Tillgänglighet. Den tar bara en bild när du ber om det."
+                    else -> error
+                }
                 textBlock(c, t, msg, RectF(box.left, box.top, box.right, box.bottom - dp(56f)), pp, 0f)
                 buttons(c, t, RectF(box.left, box.bottom - dp(48f), box.right, box.bottom), pp,
-                    if (error == "nokey") listOf("settings" to "Inställningar", "screen" to "Skärmen", "back" to "Tillbaka")
+                    if (error == "nokey") listOf("settings" to "Inställningar", "back" to "Tillbaka")
+                    else if (error == "screenoff") listOf("a11y" to "Slå på", "back" to "Tillbaka")
                     else listOf("again" to "Försök igen", "back" to "Tillbaka"))
             }
         }
@@ -1910,16 +1999,21 @@ internal class GeminiPanel(private val v: KeyboardView) {
         val hasText = sources.any { it.second.isNotBlank() }
         val lang = Prefs.lastLang(v.context)
         val items = listOf(
-            Triple("translate", "Översätt skärmen", "Allt på skärmen blir $lang"),
+            Triple("translate", "Översätt skärmen", "Allt blir $lang"),
+            Triple("reply", "Svarsförslag", "Tre svar på chatten"),
+            Triple("summary", "Sammanfatta", "Skärmen i tre punkter"),
+            Triple("chat", "Chattöversättning", "Översätter medan du skriver"),
+            Triple("write", "Skriv åt mig", "Säg vad – Gemini skriver"),
+            Triple("fix", "Fixa min text", if (hasText) "Rätta, längd, ton" else "Skriv text först"),
             Triple("scan", "Kopiera text", "Plocka text från skärmen"),
-            Triple("write", "Skriv åt mig", "Säg vad du vill – Gemini skriver"),
-            Triple("fix", "Fixa min text", if (hasText) "Rätta, snygga till, byt ton" else "Skriv eller markera text först"),
+            Triple("ask", "Fråga om skärmen", "Öppna Gemini"),
         )
-        val gap = dp(8f)
-        val tw = (box.width() - gap) / 2f; val th = (box.height() - gap) / 2f
+        val gap = dp(6f)
+        val rowsN = 4
+        val tw = (box.width() - gap) / 2f; val th = (box.height() - gap * (rowsN - 1)) / rowsN
         items.forEachIndexed { i, (id, title, sub) ->
             val col = i % 2; val row = i / 2
-            val p = (((now() - phaseAt - i * 70).toFloat() / 520f).coerceIn(0f, 1f)).let { f ->
+            val p = (((now() - phaseAt - i * 45).toFloat() / 520f).coerceIn(0f, 1f)).let { f ->
                 // soft spring with a little overshoot
                 val c1 = 1.25f; val x = f - 1f; 1f + (c1 + 1f) * x * x * x + c1 * x * x }
             val base = RectF(box.left + col * (tw + gap), box.top + row * (th + gap), box.left + col * (tw + gap) + tw, box.top + row * (th + gap) + th)
@@ -1929,26 +2023,51 @@ internal class GeminiPanel(private val v: KeyboardView) {
             c.save()
             c.translate(0f, (1f - p.coerceAtMost(1f)) * dp(18f))
             c.scale(sc, sc, base.centerX(), base.centerY())
-            val rad = dp(22f)
+            val rad = min(dp(20f), th / 2)
             v.fill.color = t.key.let { it.alpha(((max(it ushr 24, 90)) * a).toInt()) }
             c.drawRoundRect(base, rad, rad, v.fill)
             if (t.glass == 2) v.liquidRim(c, base, rad, false, a)
             // illustration
-            val ill = RectF(base.left + dp(10f), base.top + dp(10f), base.left + dp(10f) + min(dp(54f), th - dp(20f)), base.top + dp(10f) + min(dp(54f), th - dp(20f)))
+            val isz = min(dp(54f), th - dp(12f))
+            val ill = RectF(base.left + dp(6f), base.centerY() - isz / 2, base.left + dp(6f) + isz, base.centerY() + isz / 2)
             illustrate(c, t, id, ill, a)
             // texts
             v.text.textAlign = Paint.Align.LEFT
-            v.text.typeface = v.gsfMed; v.text.textSize = dp(14.5f); v.text.color = t.text.alpha((255 * a).toInt())
-            val tx = ill.right + dp(10f)
-            val maxW = base.right - tx - dp(8f)
-            c.drawText(android.text.TextUtils.ellipsize(title, v.text, maxW, android.text.TextUtils.TruncateAt.END).toString(), tx, ill.top + dp(18f), v.text)
-            body.typeface = v.gsf; body.textSize = dp(12f); body.color = t.hint.alpha((((t.hint ushr 24) and 255) * a).toInt())
-            val sl = StaticLayout.Builder.obtain(sub, 0, sub.length, body, maxW.toInt().coerceAtLeast(10)).setMaxLines(3)
-                .setEllipsize(android.text.TextUtils.TruncateAt.END).build()
-            c.save(); c.translate(tx, ill.top + dp(25f)); sl.draw(c); c.restore()
+            v.text.typeface = v.gsfMed; v.text.textSize = dp(13.5f); v.text.color = t.text.alpha((255 * a).toInt())
+            val tx = ill.right + dp(8f)
+            val maxW = base.right - tx - dp(6f)
+            c.drawText(android.text.TextUtils.ellipsize(title, v.text, maxW, android.text.TextUtils.TruncateAt.END).toString(), tx, base.centerY() - dp(2f), v.text)
+            v.text.typeface = v.gsf; v.text.textSize = dp(11f); v.text.color = t.hint.alpha((((t.hint ushr 24) and 255) * a).toInt())
+            c.drawText(android.text.TextUtils.ellipsize(sub, v.text, maxW, android.text.TextUtils.TruncateAt.END).toString(), tx, base.centerY() + dp(12f), v.text)
             v.text.textAlign = Paint.Align.CENTER
             c.restore()
             hits += "tile:$id" to base
+        }
+    }
+
+    /** Reply suggestions as chat bubbles that pop in one by one; tap one to send it to the text field. */
+    private fun bubbles(c: Canvas, t: KbTheme, box: RectF) {
+        var y = box.top + dp(4f)
+        replyList.forEachIndexed { i, s ->
+            val k = ((now() - phaseAt - i * 110).toFloat() / 420f).coerceIn(0f, 1f)
+            val p = if (k <= 0f) 0f else { val c1 = 1.5f; val x = k - 1f; 1f + (c1 + 1f) * x * x * x + c1 * x * x }
+            body.typeface = v.gsf; body.textSize = dp(15f); body.color = t.text
+            val maxW = (box.width() * 0.86f).toInt()
+            val sl = StaticLayout.Builder.obtain(s, 0, s.length, body, maxW - dp(32f).toInt()).setMaxLines(3)
+                .setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+            val bw = min(maxW.toFloat(), sl.width.toFloat().let { var mw = 0f; for (li in 0 until sl.lineCount) mw = max(mw, sl.getLineWidth(li)); mw } + dp(32f))
+            val bh = sl.height + dp(22f)
+            val r = RectF(box.right - bw, y, box.right, y + bh)
+            if (r.bottom > box.bottom + dp(2f)) return@forEachIndexed
+            c.save(); c.scale(p, p, r.right, r.bottom)
+            v.fill.color = if (pressed == "rep:$i") t.accent else t.accent.alpha(80)
+            c.drawRoundRect(r, dp(20f), dp(20f), v.fill)
+            c.drawRoundRect(r.right - dp(20f), r.bottom - dp(14f), r.right, r.bottom, dp(4f), dp(4f), v.fill)
+            body.color = if (pressed == "rep:$i") t.accentText else t.text
+            c.save(); c.translate(r.left + dp(16f), r.top + dp(11f)); sl.draw(c); c.restore()
+            c.restore()
+            hits += "rep:$i" to r
+            y += bh + dp(8f)
         }
     }
 
@@ -1957,9 +2076,10 @@ internal class GeminiPanel(private val v: KeyboardView) {
         val time = (now() % 100000) / 1000f
         val f = v.fill
         f.color = t.mod.let { it.alpha(((max(it ushr 24, 120)) * a).toInt()) }
-        c.drawRoundRect(r, dp(14f), dp(14f), f)
+        c.drawRoundRect(r, min(dp(14f), r.height() / 2), min(dp(14f), r.height() / 2), f)
         c.save(); c.clipRect(r)
         val ac = t.accent
+        val u = r.height() / dp(54f)    // scale the little drawings to the tile size
         when (id) {
             "translate" -> {
                 val words = listOf("Hej", "Hello", "Hola", "Ciao")
@@ -1997,6 +2117,53 @@ internal class GeminiPanel(private val v: KeyboardView) {
                     if (lp in 0.01f..0.99f) v.sparkle(c, r.left + dp(10f) + full * lp, y + dp(2.5f), dp(11f), time * 200f, a)
                 }
             }
+            "reply" -> {   // three bubbles pop up one after another
+                val ph = (time / 2.4f) % 1f
+                for (i in 0 until 3) {
+                    val k = ((ph * 4f - i * 0.6f)).coerceIn(0f, 1f)
+                    val kk = if (k <= 0f) 0f else { val c1 = 1.6f; val x = k - 1f; 1f + (c1 + 1f) * x * x * x + c1 * x * x }
+                    val bw = r.width() * (if (i == 1) 0.5f else 0.62f); val bh = r.height() * 0.2f
+                    val bx = if (i % 2 == 0) r.left + dp(5f) else r.right - dp(5f) - bw
+                    val by = r.top + r.height() * (0.12f + i * 0.28f)
+                    c.save(); c.scale(kk, kk, bx + bw / 2, by + bh / 2)
+                    f.color = (if (i == 1) ac else t.text).alpha(((if (i == 1) 230 else 150) * a).toInt())
+                    c.drawRoundRect(bx, by, bx + bw, by + bh, bh / 2, bh / 2, f)
+                    c.restore()
+                }
+            }
+            "summary" -> {   // many lines fold into three bullets
+                val ph = (time / 2.6f) % 1f
+                val fold = ((ph - 0.3f) / 0.3f).coerceIn(0f, 1f).let { 1f - (1f - it) * (1f - it) }
+                val n = 5
+                for (i in 0 until n) {
+                    val keep = i < 3
+                    val y0 = r.top + r.height() * (0.18f + i * 0.15f)
+                    val y1 = r.top + r.height() * (0.25f + (if (keep) i else 2) * 0.22f)
+                    val y = y0 + (y1 - y0) * fold
+                    val alpha = if (keep) 1f else 1f - fold
+                    f.color = t.text.alpha((150 * a * alpha).toInt())
+                    val x0 = r.left + dp(8f) * u + (if (keep) fold * dp(7f) * u else 0f)
+                    c.drawRoundRect(x0, y, r.right - dp(8f) * u, y + dp(3.5f) * u, dp(2f), dp(2f), f)
+                    if (keep) { f.color = ac.alpha((255 * a * fold).toInt()); c.drawCircle(r.left + dp(9f) * u, y + dp(1.75f) * u, dp(2.2f) * u, f) }
+                }
+            }
+            "chat" -> {   // a bubble whose word flips language as it travels
+                val ph = (time / 2f) % 1f
+                val x = r.left + r.width() * (0.12f + 0.3f * ph)
+                val bw = r.width() * 0.55f; val bh = r.height() * 0.34f
+                f.color = ac.alpha((220 * a).toInt())
+                c.drawRoundRect(x, r.centerY() - bh / 2, x + bw, r.centerY() + bh / 2, bh / 2, bh / 2, f)
+                v.text.typeface = v.gsfMed; v.text.textSize = dp(10.5f) * u; v.text.color = t.accentText.alpha((255 * a).toInt())
+                c.drawText(if (ph < 0.5f) "hej" else "hi", x + bw / 2, r.centerY() + dp(3.5f) * u, v.text)
+            }
+            "ask" -> {   // a magnifier sweeping with a sparkle
+                val ang = time * 2f
+                val cx = r.centerX() + kotlin.math.cos(ang) * r.width() * 0.16f; val cy = r.centerY() + kotlin.math.sin(ang) * r.height() * 0.12f
+                v.stroke.shader = null; v.stroke.color = t.text.alpha((200 * a).toInt()); v.stroke.strokeWidth = dp(2f) * u
+                c.drawCircle(cx, cy, r.width() * 0.17f, v.stroke)
+                c.drawLine(cx + r.width() * 0.12f, cy + r.width() * 0.12f, cx + r.width() * 0.24f, cy + r.width() * 0.24f, v.stroke)
+                v.sparkle(c, cx, cy, r.width() * 0.16f, time * 90f, a)
+            }
             "fix" -> {
                 val ph = (time / 2f) % 1f
                 v.text.typeface = v.gsfMed; v.text.textSize = dp(13f)
@@ -2021,6 +2188,21 @@ internal class GeminiPanel(private val v: KeyboardView) {
     private fun chips(c: Canvas, t: KbTheme, box: RectF) {
         var y = box.top + dp(4f)
         val chipH = dp(36f)
+        // length slider: drag between "kort" and "lång", let go to rewrite
+        run {
+            v.text.textAlign = Paint.Align.LEFT; v.text.typeface = v.gsfMed; v.text.textSize = dp(13f); v.text.color = t.hint
+            c.drawText("Kort", box.left + dp(2f), y + dp(20f), v.text)
+            v.text.textAlign = Paint.Align.RIGHT
+            c.drawText("Lång", box.right - dp(2f), y + dp(20f), v.text)
+            v.text.textAlign = Paint.Align.CENTER
+            lenTrack.set(box.left + dp(42f), y + dp(13f), box.right - dp(42f), y + dp(19f))
+            v.fill.color = t.mod; c.drawRoundRect(lenTrack, dp(3f), dp(3f), v.fill)
+            for (k in 0..4) { val x = lenTrack.left + lenTrack.width() * k / 4f; v.fill.color = t.hint.alpha(120); c.drawCircle(x, lenTrack.centerY(), dp(2.5f), v.fill) }
+            val tx = lenTrack.left + lenTrack.width() * (lenLevel + 2f) / 4f
+            v.fill.color = t.accent; c.drawCircle(tx, lenTrack.centerY(), dp(if (lenDrag) 12f else 10f), v.fill)
+            if (abs(lenLevel - Math.round(lenLevel)) > 0.01f && !lenDrag) { lenLevel += (Math.round(lenLevel) - lenLevel) * 0.3f; v.requestFrame() }
+            y += dp(34f)
+        }
         // source selector
         if (sources.size > 1) {
             var x = box.left
@@ -2069,11 +2251,11 @@ internal class GeminiPanel(private val v: KeyboardView) {
     private fun langChips(c: Canvas, t: KbTheme, box: RectF) {
         v.text.textAlign = Paint.Align.LEFT
         v.text.typeface = v.gsf; v.text.textSize = dp(13.5f); v.text.color = t.hint
-        c.drawText(if (langForScreen) "Översätt hela skärmen till:" else "Översätt texten till:", box.left + dp(4f), box.top + dp(14f), v.text)
+        c.drawText(if (langForChat) "Översätt det du skriver till:" else if (langForScreen) "Översätt hela skärmen till:" else "Översätt texten till:", box.left + dp(4f), box.top + dp(14f), v.text)
         v.text.textAlign = Paint.Align.CENTER
         val cols = 4; val gap = dp(6f); val ch = dp(36f)
         val cw = (box.width() - gap * (cols - 1)) / cols
-        val last = Prefs.lastLang(v.context)
+        val last = if (langForChat) Prefs.chatLang(v.context) else Prefs.lastLang(v.context)
         Gemini.languages.forEachIndexed { i, l ->
             val p = ease(((now() - phaseAt - i * 18).toFloat() / 240f).coerceIn(0f, 1f))
             val x = box.left + (i % cols) * (cw + gap)
@@ -2110,17 +2292,32 @@ internal class GeminiPanel(private val v: KeyboardView) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downY = e.y; lastY = e.y; dragged = false
+                if (phase == Phase.FIX && e.y in lenTrack.top - dp(18f)..lenTrack.bottom + dp(18f) && e.x in lenTrack.left - dp(16f)..lenTrack.right + dp(16f)) {
+                    lenDrag = true; lenLevel = ((e.x - lenTrack.left) / lenTrack.width() * 4f - 2f).coerceIn(-2f, 2f); v.invalidate(); return
+                }
                 pressed = hits.lastOrNull { it.second.contains(e.x, e.y) }?.first
                 if (pressed != null) v.listener.feedback()
                 v.invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
+                if (lenDrag) {
+                    val nl = ((e.x - lenTrack.left) / lenTrack.width() * 4f - 2f).coerceIn(-2f, 2f)
+                    if (Math.round(nl) != Math.round(lenLevel)) v.listener.feedback()
+                    lenLevel = nl; v.invalidate(); return
+                }
                 if (abs(e.y - downY) > dp(10f)) { dragged = true; if (phase == Phase.RESULT) pressed = null }
                 if (phase == Phase.RESULT && dragged) { scroll = (scroll - (e.y - lastY)).coerceIn(0f, maxScroll) }
                 lastY = e.y
                 v.invalidate()
             }
             MotionEvent.ACTION_UP -> {
+                if (lenDrag) {
+                    lenDrag = false
+                    val lv = Math.round(lenLevel)
+                    val txt = sources.getOrNull(src)?.second
+                    if (lv != 0 && !txt.isNullOrBlank()) { action = Gemini.lengthAction(lv); go(Phase.LOADING); v.listener.geminiRun(action!!, txt) }
+                    lenLevel = 0f; v.invalidate(); return
+                }
                 val p = pressed; pressed = null
                 if (p != null && hits.any { it.first == p && it.second.contains(e.x, e.y) }) tap(p)
                 v.invalidate()
@@ -2142,11 +2339,17 @@ internal class GeminiPanel(private val v: KeyboardView) {
             id == "tile:scan" -> { v.closeGemini(); l.geminiScanScreen() }
             id == "tile:write" -> { v.closeGemini(); l.composeStart() }
             id == "tile:fix" -> { if (sources.any { it.second.isNotBlank() }) go(Phase.FIX) else v.listener.feedback(true) }
+            id == "tile:reply" -> { action = Gemini.Action("reply", "Läser chatten…", ""); go(Phase.LOADING); l.geminiScreenTask("reply") }
+            id == "tile:summary" -> { action = Gemini.Action("ssum", "Läser skärmen…", "", insert = true); go(Phase.LOADING); l.geminiScreenTask("summary") }
+            id == "tile:chat" -> { v.closeGemini(); l.liveTranslateToggle() }
+            id == "tile:ask" -> { v.closeGemini(); l.geminiScreen() }
+            id.startsWith("rep:") -> { val i = id.substring(4).toInt(); replyList.getOrNull(i)?.let { l.clipPaste(it) }; v.closeGemini() }
             id == "a:back" -> go(Phase.CHOOSE)
             id == "a:compose" -> { v.closeGemini(); l.composeStart() }
             id == "a:tr" -> { if (sources.getOrNull(src)?.second.isNullOrBlank()) return; langForScreen = false; go(Phase.LANG) }
             id.startsWith("l:") -> {
                 val lang = id.substring(2)
+                if (langForChat) { langForChat = false; l.setChatLang(lang); v.closeGemini(); return }
                 Prefs.setLastLang(v.context, lang)
                 if (langForScreen) { v.closeGemini(); l.geminiTranslateScreen(lang) }
                 else {
@@ -2167,6 +2370,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
             id == "b:again" -> { val a = action; val txt = sources.getOrNull(src)?.second
                 if (a != null && !txt.isNullOrBlank()) { go(Phase.LOADING); l.geminiRun(a, txt) } else go(Phase.CHOOSE) }
             id == "b:settings" -> { v.closeGemini(); l.onSettings() }
+            id == "b:a11y" -> { v.closeGemini(); l.openA11y() }
         }
     }
 }

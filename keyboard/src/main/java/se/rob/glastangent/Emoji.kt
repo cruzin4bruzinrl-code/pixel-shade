@@ -78,4 +78,6 @@ object Ic {
     const val TRAVEL = "\uEA1F"
     const val SYMBOLS = "\uEA1E"
     const val FLAGS = "\uF0C6"
+    const val EVENT = "\uE878"
+    const val GLOBE = "\uEA07"
 }
