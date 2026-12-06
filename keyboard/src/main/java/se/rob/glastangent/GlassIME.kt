@@ -140,7 +140,11 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         v.showGemini = Prefs.geminiButton(this) && !password && !numPassword
         v.relayout()
         v.resetTransient()
-        if (!restarting) { v.playEnter(); offerRecent() }
+        if (!restarting) {
+            // glass: stay invisible until the screen behind has been captured, then rise in once (no double entry)
+            if (glassCapture()) { v.alpha = 0f; winBg.setColor(Color.TRANSPARENT) } else v.playEnter()
+            offerRecent()
+        }
         updateShift(); updateSuggestions()
     }
 
@@ -148,19 +152,25 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
      * Glass needs to know what is really behind the keyboard: when it appears, it turns invisible for a
      * moment, the backdrop service takes one screenshot, then the keys rise in over the blurred copy.
      */
+    private fun glassCapture() = Themes.get(this, Prefs.theme(this), blurOk()).glass > 0 && Backdrop.available()
+
     private fun captureBehind() {
         val v = kv ?: return
-        if (Themes.get(this, Prefs.theme(this), blurOk()).glass == 0 || !Backdrop.available()) return
+        if (!glassCapture()) { if (v.alpha < 1f) { v.alpha = 1f; v.playEnter() }; return }
         Backdrop.clear = null; Backdrop.frost = null
-        val target = Themes.get(this, Prefs.theme(this), blurOk()).bg
         bgAnim?.cancel()
+        v.animate().cancel()
         v.alpha = 0f; winBg.setColor(Color.TRANSPARENT)
         var done = false
         val restore = {
             if (!done) {
                 done = true
-                winBg.setColor(target)
-                v.animate().alpha(1f).setDuration(200).start()
+                val b = Backdrop.brightness
+                if (b >= 0f) Themes.glassNight = b < 0.55f
+                val th = Themes.get(this, Prefs.theme(this), blurOk())
+                v.snapTheme = true; applyTheme(); v.snapTheme = false
+                bgAnim?.cancel(); winBg.setColor(th.bg)
+                v.animate().alpha(1f).setDuration(180).start()
                 v.playEnter()
             }
         }

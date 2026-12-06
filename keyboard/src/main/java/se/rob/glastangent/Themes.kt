@@ -33,9 +33,12 @@ object Themes {
     private fun night(c: Context) =
         (c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
+    /** Glass follows what is behind it: dark glass over dark apps, light glass (dark letters) over bright ones. */
+    @Volatile var glassNight: Boolean? = null
+
     fun get(c: Context, idx: Int = Prefs.theme(c), blurOk: Boolean = true): KbTheme {
         fun s(id: Int) = Pal.color(c, id)
-        val n = night(c)
+        val n = if (idx == FROSTED || idx == LIQUID) glassNight ?: night(c) else night(c)
         val a1_100 = s(android.R.color.system_accent1_100); val a1_200 = s(android.R.color.system_accent1_200)
         val a1_600 = s(android.R.color.system_accent1_600); val a1_800 = s(android.R.color.system_accent1_800)
         val a2_100 = s(android.R.color.system_accent2_100); val a2_700 = s(android.R.color.system_accent2_700)

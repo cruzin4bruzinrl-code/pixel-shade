@@ -74,9 +74,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     // ---- state set by the IME --------------------------------------------------------------
     private var themeFrom: KbTheme? = null
     private var themeAt = 0L
+    /** Set before a theme change to switch instantly (e.g. while the keyboard is still invisible). */
+    var snapTheme = false
     var theme: KbTheme = Themes.get(ctx)
         set(v) {
-            if (width > 0 && isShown) { themeFrom = current(); themeAt = now() }
+            if (width > 0 && isShown && !snapTheme && alpha > 0.5f) { themeFrom = current(); themeAt = now() } else themeFrom = null
             field = v; invalidate()
         }
     var mode = Mode.LETTERS

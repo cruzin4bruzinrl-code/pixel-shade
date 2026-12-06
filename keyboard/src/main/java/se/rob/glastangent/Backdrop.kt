@@ -53,6 +53,8 @@ object Backdrop {
         svc.shot { b -> main.post { done(b) } }
     }
 
+    @Volatile var brightness = -1f
+
     fun capture(done: () -> Unit) {
         val svc = BackdropService.instance ?: return
         if (busy) return
@@ -66,6 +68,13 @@ object Backdrop {
                     val f = Bitmap.createScaledBitmap(bmp, (bmp.width / 14).coerceAtLeast(4), (bmp.height / 14).coerceAtLeast(4), true)
                     blur(f, 3, 3)
                     screenW = bmp.width; screenH = bmp.height
+                    // how bright is the lower part of the screen (where the keyboard sits)?
+                    var sum = 0.0; var n = 0
+                    for (y in (f.height * 0.55f).toInt() until f.height) for (x in 0 until f.width) {
+                        val p = f.getPixel(x, y)
+                        sum += (0.299 * ((p shr 16) and 255) + 0.587 * ((p shr 8) and 255) + 0.114 * (p and 255)) / 255.0; n++
+                    }
+                    if (n > 0) brightness = (sum / n).toFloat()
                     clear = c; frost = f; version++
                     main.post { busy = false; done() }
                 } catch (_: Throwable) { main.post { busy = false } }
