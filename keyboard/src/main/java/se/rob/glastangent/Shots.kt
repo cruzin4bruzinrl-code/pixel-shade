@@ -32,23 +32,34 @@ object Shots {
         sp.edit().putStringSet("hiddenShots", (hidden(c) + uri).toSet()).apply()
     }
 
+    /** What the last lookup saw (shown in settings, to find out why screenshots are missing). */
+    @Volatile var diag = "inte sökt än"
+
     fun recent(c: Context, limit: Int = 30): List<Clips.Clip> {
-        if (!canRead(c)) return emptyList()
+        if (!canRead(c)) { diag = "ingen behörighet till bilder"; return emptyList() }
         val out = ArrayList<Clips.Clip>()
         val hid = hidden(c)
+        // newest images first, matched in code: screenshot folders and names differ between phones and languages
+        val words = listOf("screenshot", "skärmbild", "skärmdump", "screen_shot", "screencap", "screen shot")
+        var seen = 0; var firstName = ""
         try {
             c.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_ADDED),
-                "(${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Images.Media.BUCKET_DISPLAY_NAME} LIKE ? OR ${MediaStore.Images.Media.DISPLAY_NAME} LIKE ?)",
-                arrayOf("%Screenshot%", "%Screenshot%", "Screenshot%"),
-                "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { cur ->
-                while (cur.moveToNext() && out.size < limit) {
+                arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.DISPLAY_NAME,
+                    MediaStore.Images.Media.RELATIVE_PATH, MediaStore.Images.Media.BUCKET_DISPLAY_NAME),
+                null, null, "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { cur ->
+                while (cur.moveToNext() && out.size < limit && seen < 400) {
+                    seen++
+                    val name = cur.getString(2).orEmpty(); val path = cur.getString(3).orEmpty(); val bucket = cur.getString(4).orEmpty()
+                    if (seen == 1) firstName = "$path$name"
+                    val hay = "$name|$path|$bucket".lowercase()
+                    if (words.none { it in hay }) continue
                     val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cur.getLong(0)).toString()
                     if (uri in hid) continue
                     out += Clips.Clip("", cur.getLong(1) * 1000, false, uri)
                 }
             }
-        } catch (_: Exception) { }
+            diag = "bilder lästa: $seen, skärmbilder: ${out.size}, senaste bild: $firstName"
+        } catch (e: Exception) { diag = "fel: ${e.message}" }
         return out
     }
 

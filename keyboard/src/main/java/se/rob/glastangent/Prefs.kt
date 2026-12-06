@@ -25,7 +25,11 @@ object Prefs {
     fun setPopup(c: Context, v: Boolean) = setB(c, "popup", v)
     /** 0 low, 1 normal, 2 high */
     fun height(c: Context) = sp(c).getInt("height", 1)
-    fun setHeight(c: Context, v: Int) = sp(c).edit().putInt("height", v).apply()
+    fun setHeight(c: Context, v: Int) = sp(c).edit().putInt("height", v).putFloat("kbSize", -1f).apply()
+    /** 0 = compact (keys tight together), 1 = roomy (tall keys, more space between them). */
+    fun kbSize(c: Context): Float = sp(c).getFloat("kbSize", -1f).takeIf { it >= 0f }
+        ?: floatArrayOf(0.18f, 0.45f, 0.73f)[height(c).coerceIn(0, 2)]
+    fun setKbSize(c: Context, v: Float) = sp(c).edit().putFloat("kbSize", v).apply()
     /** Split keyboard gap as a fraction of the width (0 = whole). */
     fun split(c: Context) = sp(c).getFloat("split", 0f)
     fun setSplit(c: Context, v: Float) = sp(c).edit().putFloat("split", v).apply()

@@ -145,10 +145,61 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private var modeAt = 0L
     private var layout: Layout = Layouts.letters(false, false, false, Ic.RETURN)
     internal val stripH get() = dp(46f)
-    internal val rowH get() = dp(floatArrayOf(50f, 56f, 62f)[Prefs.height(context).coerceIn(0, 2)])
+    // size: one value drives both key height and the space between keys, so the whole board breathes together
+    private var sizeLive = -1f
+    private fun kbSize() = if (sizeLive >= 0f) sizeLive else Prefs.kbSize(context).also { sizeLive = it }
+    internal val rowH get() = dp(46f + 22f * kbSize())
     internal val side get() = dp(4f)
-    private val gapX get() = dp(3f)
-    private val gapY get() = dp(4.5f)
+    private val gapScale get() = 0.55f + 0.95f * kbSize()
+    private val gapX get() = dp(3f) * gapScale
+    private val gapY get() = dp(4.5f) * gapScale
+    fun reloadSize() { sizeLive = -1f; requestLayout(); relayout() }
+
+    // grab handle at the top of the keyboard: drag up = bigger and airier, down = smaller and tighter
+    private var sizeDrag = false
+    private var sizeY0 = 0f
+    private var size0 = 0f
+    private var sizeAt = 0L
+    private var lastSizeTick = 0
+    private fun sizeHandleHit(x: Float, y: Float) = y < dp(16f) && abs(x - width / 2f) < dp(56f) && !panelMode() && dropP < 0.01f
+    private fun sizeTouch(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (!sizeHandleHit(e.x, e.y)) return false
+                sizeDrag = true; sizeY0 = e.rawY; size0 = kbSize(); sizeAt = now(); lastSizeTick = (size0 * 10).toInt()
+                l.feedback(); invalidate(); return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!sizeDrag) return false
+                // the board grows by roughly the distance you drag (4 rows share it)
+                val ns = (size0 + (sizeY0 - e.rawY) / dp(22f * letterRows())).coerceIn(0f, 1f)
+                if (abs(ns - sizeLive) > 0.002f) {
+                    sizeLive = ns
+                    val tick = (ns * 10).toInt(); if (tick != lastSizeTick) { lastSizeTick = tick; l.feedback() }
+                    requestLayout(); relayout()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!sizeDrag) return false
+                sizeDrag = false; sizeAt = now(); Prefs.setKbSize(context, kbSize()); l.feedback(); invalidate(); return true
+            }
+        }
+        return sizeDrag
+    }
+
+    private fun drawSizeHandle(c: Canvas) {
+        if (panelMode() || dropP > 0.01f) return
+        val k = if (sizeDrag) 1f else 1f - ease(prog(sizeAt, 300))
+        if (k > 0f && !sizeDrag && k < 1f) animating = true
+        val w = dp(36f) + dp(24f) * k; val hh = dp(4f) + dp(1.5f) * k
+        fill.color = (if (k > 0.01f) lerpColor(t.hint.alpha(110), t.accent, k) else t.hint.alpha(110))
+        c.drawRoundRect(width / 2f - w / 2, dp(5f), width / 2f + w / 2, dp(5f) + hh, hh / 2, hh / 2, fill)
+        if (sizeDrag) {
+            text.typeface = gsfMed; text.textSize = dp(12f); text.color = t.hint
+            c.drawText(if (kbSize() < 0.33f) "Kompakt" else if (kbSize() < 0.66f) "Normal" else "Luftig", width / 2f, dp(26f), text)
+        }
+    }
     private fun letterRows() = if (rollOn()) 3 else if (Prefs.numberRow(context)) 5 else 4
 
     // Rolling rows: the three letter rows sit on a 3D drum; two face you, swipe (or let it roll itself) to turn it
@@ -384,7 +435,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (width > 0) relayout() else post { relayout() }
         invalidate()
     }
-    fun playExit(then: () -> Unit) { exitAt = now(); invalidate(); postDelayed({ then(); exitAt = 0L }, 170) }
+    fun playExit(then: () -> Unit) { if (exitAt != 0L) return; exitAt = now(); invalidate(); postDelayed({ then(); exitAt = 0L }, 200) }
+    val busyExit get() = exitAt != 0L
+    fun isPanelOpen() = panelMode()
 
     // ---- emoji page --------------------------------------------------------------------------
     // Emoji: one long scrolling sheet of every emoji, sections with headers, tabs that glide to a section
@@ -572,7 +625,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         animating = false
         t = current()
         if (themeFrom != null) animating = true
-        val exitP = if (exitAt != 0L) ease(prog(exitAt, 160)) else 0f
+        val exitP = if (exitAt != 0L) prog(exitAt, 200).let { it * it * (3f - 2f * it) } else 0f
         if (exitAt != 0L) animating = true
         val rTop = topRadius()
         var topClip = -1
@@ -606,11 +659,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (dropP > 0.001f || dropDrag) animating = true
 
         c.save()
-        if (exitP > 0f) c.translate(0f, exitP * dp(28f))
+        if (exitP > 0f) { c.translate(0f, exitP * dp(44f)); c.scale(1f - 0.03f * exitP, 1f - 0.03f * exitP, width / 2f, height.toFloat()) }
         val dropped = dropP > 0.001f
         if (dropped) { updateDropMatrix(); c.concat(dropM) }
         val stripIn = if (modeAt != 0L && now() - modeAt < 260) { animating = true; ease(prog(modeAt, 220)) } else 1f
-        withAlpha(c, (1f - exitP) * (0.15f + 0.85f * stripIn)) { drawStrip(c) }
+        withAlpha(c, (1f - exitP) * (0.15f + 0.85f * stripIn)) { if (sizeDrag) drawSizeHandle(c) else { drawStrip(c); drawSizeHandle(c) } }
 
         if (panelMode()) {
             // the keys melt away under the opening panel, the panel rises in
@@ -686,8 +739,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val el = now() - enterAt
         if (el > 700) { enterAt = 0L; return 1f }
         animating = true
-        val delay = (row + 1) * 28
-        return ease(((el - delay).toFloat() / 300f).coerceIn(0f, 1f))
+        val delay = (row + 1) * 34
+        val k = ((el - delay).toFloat() / 420f).coerceIn(0f, 1f)
+        if (k <= 0f) return 0f
+        val c1 = 0.9f; val x = k - 1f
+        return 1f + (c1 + 1f) * x * x * x + c1 * x * x    // gentle overshoot, settles softly
     }
 
     private inline fun withAlpha(c: Canvas, a: Float, block: () -> Unit) {
@@ -1562,6 +1618,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun touchInner(e: MotionEvent): Boolean {
+        if (sizeTouch(e)) return true
         if (mode == Mode.GEMINI) { gem.touch(e); return true }
         if (mode == Mode.CLIP) { clip.touch(e); return true }
         if (mode == Mode.TOOLS) { tools.touch(e); return true }
@@ -2067,17 +2124,15 @@ internal class GeminiPanel(private val v: KeyboardView) {
         val hasText = sources.any { it.second.isNotBlank() }
         val lang = Prefs.lastLang(v.context)
         val items = listOf(
-            Triple("translate", "Översätt skärmen", "Allt blir $lang"),
+            Triple("translate", "Översätt", "Läs på $lang, svara på deras"),
             Triple("reply", "Svarsförslag", "Tre svar på chatten"),
-            Triple("summary", "Sammanfatta", "Skärmen i tre punkter"),
-            Triple("chat", "Chattöversättning", "Översätter medan du skriver"),
             Triple("write", "Skriv åt mig", "Säg vad – Gemini skriver"),
             Triple("fix", "Fixa min text", if (hasText) "Rätta, längd, ton" else "Skriv text först"),
+            Triple("summary", "Sammanfatta", "Skärmen i tre punkter"),
             Triple("scan", "Kopiera text", "Plocka text från skärmen"),
-            Triple("ask", "Fråga om skärmen", "Öppna Gemini"),
         )
         val gap = dp(6f)
-        val rowsN = 4
+        val rowsN = 3
         val tw = (box.width() - gap) / 2f; val th = (box.height() - gap * (rowsN - 1)) / rowsN
         items.forEachIndexed { i, (id, title, sub) ->
             val col = i % 2; val row = i / 2

@@ -111,6 +111,16 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun onStartInputView(ei: EditorInfo, restarting: Boolean) {
         super.onStartInputView(ei, restarting)
+        // "Svara på …" from the screen translation: open straight into chat translation
+        val sp0 = getSharedPreferences("glas", MODE_PRIVATE)
+        val ls = sp0.getLong("liveStart", 0L)
+        if (ls != 0L) {
+            sp0.edit().remove("liveStart").apply()
+            if (System.currentTimeMillis() - ls < 120_000) kv?.post {
+                kv?.liveLang = Prefs.chatLang(this); kv?.livePreview = ""
+                Local.fast("hej", Prefs.chatLang(this)) { _, _ -> }
+            }
+        }
         Pal.refresh(this)
         if (kv == null) setInputView(onCreateInputView())
         info = ei
@@ -138,7 +148,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         autoSpace = false
         applyTheme()
         v.showGemini = Prefs.geminiButton(this) && !password && !numPassword
-        v.relayout()
+        v.reloadSize()
         v.resetTransient()
         if (!restarting) {
             // glass: stay invisible until the screen behind has been captured, then rise in once (no double entry)
@@ -420,6 +430,17 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
             else contentResolver.unregisterContentObserver(shotObserver)
             shotWatching = on
         } catch (_: Exception) { }
+    }
+
+    /** Back closes the keyboard with its own glide instead of vanishing. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val v = kv
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.repeatCount == 0 && isInputViewShown && v != null && v.isShown) {
+            if (v.isPanelOpen()) { v.closePanel(); return true }
+            if (!v.busyExit) v.playExit { requestHideSelf(0) }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onWindowHidden() {

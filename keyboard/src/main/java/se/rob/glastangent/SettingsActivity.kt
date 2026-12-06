@@ -134,6 +134,8 @@ class SettingsActivity : Activity() {
             c.addView(button(if (Shots.allowed(this)) "✓ Skärmbilder visas i urklipp" else if (Shots.partial(this)) "Visa ALLA skärmbilder (nu bara utvalda)" else "Visa mina skärmbilder i urklipp") {
                 askShots()
             })
+            Shots.recent(this, 5)
+            c.addView(label("Skärmbilder: " + Shots.diag, 12f, fg2))
             c.addView(button("Rensa urklippshistorik") { Clips.clearAll(this); Toast.makeText(this, "Rensad", Toast.LENGTH_SHORT).show() })
         }
 
@@ -222,7 +224,7 @@ class SettingsActivity : Activity() {
                 hg.addView(RadioButton(this).apply { id = 7100 + i; text = n; setTextColor(fg) })
             }
             hg.check(7100 + Prefs.height(this))
-            hg.setOnCheckedChangeListener { _, id -> Prefs.setHeight(this, id - 7100); preview.requestLayout(); refreshPreview() }
+            hg.setOnCheckedChangeListener { _, id -> Prefs.setHeight(this, id - 7100); preview.reloadSize(); preview.requestLayout(); refreshPreview() }
             c.addView(hg)
             c.addView(button("Glöm inlärda ord") { Dict.get(this).clearLearned(); Toast.makeText(this, "Inlärda ord borttagna", Toast.LENGTH_SHORT).show() }
                 .apply { (layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(12f) })

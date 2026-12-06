@@ -20,7 +20,18 @@ object Local {
 
     val codes = mapOf("Svenska" to "sv", "Engelska" to "en", "Spanska" to "es", "Tyska" to "de", "Franska" to "fr",
         "Italienska" to "it", "Polska" to "pl", "Finska" to "fi", "Arabiska" to "ar", "Persiska" to "fa", "Turkiska" to "tr",
-        "Ryska" to "ru", "Ukrainska" to "uk", "Kinesiska" to "zh", "Japanska" to "ja", "Somaliska" to "so")
+        "Ryska" to "ru", "Ukrainska" to "uk", "Kinesiska" to "zh", "Japanska" to "ja", "Somaliska" to "so",
+        "Thailändska" to "th", "Indonesiska" to "id", "Portugisiska" to "pt", "Nederländska" to "nl", "Danska" to "da",
+        "Norska" to "no", "Grekiska" to "el", "Rumänska" to "ro", "Ungerska" to "hu", "Tjeckiska" to "cs", "Kroatiska" to "hr",
+        "Albanska" to "sq", "Hindi" to "hi", "Vietnamesiska" to "vi", "Koreanska" to "ko", "Tagalog" to "tl", "Malajiska" to "ms")
+
+    /** Which language the text is in, as a Swedish name ("Thailändska"), or null if unclear or Swedish. */
+    fun detect(text: String, done: (String?) -> Unit) {
+        LanguageIdentification.getClient().identifyLanguage(text.take(3000)).addOnCompleteListener { t ->
+            val tag = t.result?.takeIf { t.isSuccessful && it != "und" && it != "sv" }
+            done(tag?.let { tg -> codes.entries.firstOrNull { it.value == tg || it.value == tg.substringBefore('-') }?.key })
+        }
+    }
 
     fun supported(lang: String) = codes[lang]?.let { TranslateLanguage.fromLanguageTag(it) } != null
 

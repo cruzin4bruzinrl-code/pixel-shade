@@ -82,12 +82,24 @@ class ScreenTranslateActivity : Activity() {
         val done: (List<String>?, String?) -> Unit = { out, err ->
             if (my == run) { if (out != null) view.setTranslations(out) else view.fail(err ?: "Något gick fel") }
         }
+        if (theirLang == null) Local.detect(texts.joinToString(" ")) { l -> theirLang = l?.takeIf { it != lang }; view.invalidate() }
         if (useGemini) Gemini.translateList(this, texts, lang) { out, err ->
             if (out != null || !Local.supported(lang)) done(out, err)
             else Local.translate(texts, lang, { view.status(it) }, done)   // Gemini failed: fall back on-device
         }
         else if (Local.supported(lang)) Local.translate(texts, lang, { view.status(it) }, done)
         else done(null, "$lang kräver en Gemini-nyckel (finns inte offline).")
+    }
+
+    /** Their language, found after translating: offered as "Svara på …". */
+    var theirLang: String? = null
+
+    /** Starts the chat translation in the keyboard, in their language, and goes back to the chat. */
+    fun replyInTheirs() {
+        val l = theirLang ?: return
+        Prefs.setChatLang(this, l)
+        getSharedPreferences("glas", MODE_PRIVATE).edit().putLong("liveStart", System.currentTimeMillis()).apply()
+        close()
     }
 
     fun pickLang(l: String) { lang = l; Prefs.setLastLang(this, l); if (found.isNotEmpty()) translate() }
@@ -325,6 +337,28 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
             if (pressed == id) { fill.color = 0x33FFFFFF; c.drawCircle(r.centerX(), r.centerY(), dp(20f), fill) }
             icon(c, id, r.centerX(), r.centerY(), k)
         }
+        // "Svara på thailändska": springs up once the translation is done
+        val their = act.theirLang
+        if (!copyMode && their != null && tr != null && !langOpen) {
+            val p = easeBack(prog(trAt + 250, 520))
+            tp.typeface = gsfMed; tp.textSize = dp(15f)
+            val label = "Svara på " + their.lowercase()
+            val pw = tp.measureText(label) + dp(62f)
+            val pr = RectF(w / 2 - pw / 2, bar.top - dp(62f), w / 2 + pw / 2, bar.top - dp(14f))
+            c.save(); c.scale(p, p, pr.centerX(), pr.bottom)
+            fill.color = if (pressed == "reply") 0xFF8AB4F8.toInt() else 0xFFD3E3FD.toInt()
+            c.drawRoundRect(pr, pr.height() / 2, pr.height() / 2, fill)
+            // a little speech bubble that wiggles
+            val bx = pr.left + dp(26f); val by = pr.centerY() + kotlin.math.sin(time() * 4f) * dp(1.5f)
+            fill.color = 0xFF0B57D0.toInt()
+            c.drawRoundRect(RectF(bx - dp(10f), by - dp(8f), bx + dp(10f), by + dp(6f)), dp(6f), dp(6f), fill)
+            c.drawCircle(bx - dp(6f), by + dp(7f), dp(3f), fill)
+            tp.color = 0xFF041E49.toInt(); tp.alpha = 255; tp.textAlign = Paint.Align.LEFT
+            c.drawText(label, pr.left + dp(46f), pr.centerY() + dp(5.5f), tp)
+            c.restore()
+            hits += "reply" to pr
+            tp.color = Color.WHITE
+        }
         if (langOpen) drawLangSheet(c, w, bar.top - dp(12f))
     }
 
@@ -395,6 +429,7 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
                 if (p == null || hits.none { it.first == p && it.second.contains(e.x, e.y) }) { langOpen = false; return true }
                 when {
                     p == "close" -> act.close()
+                    p == "reply" -> act.replyInTheirs()
                     p == "orig" -> { showOriginal = !showOriginal; origAt = now() }
                     p == "copy" && copyMode -> act.copyBlocks(selected.toList())
                     p == "all" -> { found.indices.forEach { toggle(it, true) } }
