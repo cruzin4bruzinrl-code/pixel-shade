@@ -94,7 +94,7 @@ object Prefs {
     fun wallColors(c: Context) = colorSource(c) == 0
     fun setWallColors(c: Context, v: Boolean) = setColorSource(c, if (v) 0 else 2)
     /** 0 = wallpaper, 1 = own colour, 2 = One UI palette */
-    fun colorSource(c: Context) = sp(c).getInt("colorSource", 0)
+    fun colorSource(c: Context) = 0   // always the wallpaper
     fun setColorSource(c: Context, v: Int) = sp(c).edit().putInt("colorSource", v).apply()
     fun customSeed(c: Context) = sp(c).getInt("customSeed", 0xFF4C6EF5.toInt())
     fun setCustomSeed(c: Context, v: Int) = sp(c).edit().putInt("customSeed", v).apply()

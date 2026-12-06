@@ -2137,7 +2137,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
 
     fun open(s: List<Pair<String, String>>) {
         sources = s; src = 0; result = ""; error = ""; scroll = 0f; action = null
-        openCat = null; prevCat = null; catAt = 0L
+        tabPrev = tabSel; tabAt = 0L
         openAt = now(); go(Phase.CHOOSE)
     }
 
@@ -2146,7 +2146,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
         if (p == Phase.LANG) backTo = if (phase == Phase.FIX || phase == Phase.RESULT) phase else Phase.CHOOSE
         phase = p; phaseAt = now(); scroll = 0f; v.invalidate()
     }
-    private val canBack get() = (phase != Phase.CHOOSE && phase != Phase.SCAN) || (phase == Phase.CHOOSE && openCat != null)
+    private val canBack get() = phase != Phase.CHOOSE && phase != Phase.SCAN
 
     fun composeRun(prompt: String) {
         sources = listOf("Beskrivning" to prompt); src = 0; result = ""; error = ""; scroll = 0f
@@ -2187,7 +2187,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
         val close = RectF(v.width - v.side - dp(48f), 0f, v.width - v.side - dp(4f), h)
         hits.removeAll { it.first == "close" || it.first == "title" }
         hits += "close" to close
-        if (phase == Phase.CHOOSE) {
+        if (false) {   // the language chip is gone: translations go to Swedish, replies follow the chat
             val label = "Språk: " + Prefs.lastLang(v.context)
             v.text.typeface = v.gsfMed; v.text.textSize = dp(13f)
             val w = v.text.measureText(label) + dp(26f)
@@ -2310,94 +2310,81 @@ internal class GeminiPanel(private val v: KeyboardView) {
 
     private fun spring(f: Float, c1: Float = 1.1f): Float { if (f <= 0f) return 0f; val x = f.coerceAtMost(1f) - 1f; return 1f + (c1 + 1f) * x * x * x + c1 * x * x }
 
+    // ---- "Vad vill du göra?": three tabs on top, the active tab's choices as big rows below ----
+    private var tabSel = 0
+    private var tabPrev = 0
+    private var tabAt = 0L
+    private val tabX = FloatArray(3); private val tabW = FloatArray(3)
+
     private fun tiles(c: Canvas, t: KbTheme, box: RectF) {
         val hasText = sources.any { it.second.isNotBlank() }
-        val lang = Prefs.lastLang(v.context)
-        class Cat(val id: String, val ill: String, val title: String, val sub: String, val chips: List<Pair<String, String>>)
-        val cats = listOf(
-            Cat("understand", "translate", "Förstå andra", "Översätt skärmen till ${lang.lowercase()} och svara på deras språk", emptyList()),
-            Cat("write", "write", "Skriv bättre", "Skriv åt mig, fixa din text eller få svarsförslag",
-                listOf("write" to "Skriv åt mig", "fix" to "Fixa min text", "reply" to "Svarsförslag")),
-            Cat("screen", "scan", "Använd skärmen", "Kopiera text, sammanfatta eller fråga Gemini",
-                listOf("scan" to "Kopiera text", "summary" to "Sammanfatta", "ask" to "Fråga Gemini")),
+        val tabs = listOf("Förstå", "Skriv", "Skärmen")
+        val rows = listOf(
+            listOf(Triple("quick", "Översätt chatten", "Deras meddelanden på svenska – du svarar på deras språk"),
+                Triple("fullscreen", "Hela skärmen", "Allt som syns översätts till svenska")),
+            listOf(Triple("write", "Skriv åt mig", "Säg vad du vill ha – Gemini skriver"),
+                Triple("fix", "Fixa min text", if (hasText) "Rätta, korta, gör längre eller byt ton" else "Skriv eller markera text först"),
+                Triple("reply", "Svarsförslag", "Tre färdiga svar på chatten")),
+            listOf(Triple("scan", "Kopiera text", "Plocka valfri text från skärmen"),
+                Triple("summary", "Sammanfatta", "Det som syns, i tre korta punkter"),
+                Triple("ask", "Fråga Gemini", "Fråga om det som är på skärmen")),
         )
+        // tabs: pills with an indicator that glides to the chosen one
+        val tabH = dp(40f)
+        v.text.typeface = v.gsfMed; v.text.textSize = dp(15f)
+        var x = box.left
+        for (k in 0..2) { tabW[k] = v.text.measureText(tabs[k]) + dp(36f); tabX[k] = x; x += tabW[k] + dp(8f) }
+        val tp = if (tabAt == 0L) 1f else spring(prog(tabAt, 380), 0.8f)
+        if (tabAt != 0L && prog(tabAt, 380) < 1f) v.requestFrame()
+        val ix = tabX[tabPrev] + (tabX[tabSel] - tabX[tabPrev]) * tp
+        val iw = tabW[tabPrev] + (tabW[tabSel] - tabW[tabPrev]) * tp
+        for (k in 0..2) {
+            val r = RectF(tabX[k], box.top, tabX[k] + tabW[k], box.top + tabH)
+            v.fill.color = if (pressed == "tab:$k") t.pressed else t.key.let { it.alpha(max(it ushr 24, 90)) }
+            c.drawRoundRect(r, tabH / 2, tabH / 2, v.fill)
+            hits += "tab:$k" to r
+        }
+        v.fill.color = t.accent
+        c.drawRoundRect(ix, box.top, ix + iw, box.top + tabH, tabH / 2, tabH / 2, v.fill)
+        for (k in 0..2) {
+            val on = k == tabSel
+            v.text.color = if (on) lerpColor(t.text, t.accentText, tp) else t.text
+            c.drawText(tabs[k], tabX[k] + tabW[k] / 2, box.top + tabH / 2 + dp(5.5f), v.text)
+        }
+        // rows for the chosen tab: glide in from the side you came from
+        val list = rows[tabSel]
+        val top = box.top + tabH + dp(10f)
         val gap = dp(8f)
-        val avail = box.height() - gap * 2
-        val small = min(dp(60f), avail / 3f)
-        fun heights(open: String?): FloatArray = FloatArray(3) { i ->
-            if (open == null) avail / 3f else if (cats[i].id == open) avail - small * 2 else small }
-        val from = heights(prevCat); val to = heights(openCat)
-        val cp = if (catAt == 0L) 1f else spring(prog(catAt, 460), 0.6f)
-        if (catAt != 0L && prog(catAt, 460) < 1f) v.requestFrame()
-        var y = box.top
-        cats.forEachIndexed { i, cat ->
-            catH[i] = from[i] + (to[i] - from[i]) * cp
-            val p = spring(((now() - phaseAt - i * 70).toFloat() / 520f).coerceIn(0f, 1f), 1.25f)
-            val base = RectF(box.left, y, box.right, y + catH[i])
-            y += catH[i] + gap
-            val isOpen = openCat == cat.id
-            val pr = if (pressed == "cat:${cat.id}") 0.97f else 1f
-            val a = p.coerceIn(0f, 1f)
+        val rh = min(dp(68f), (box.bottom - top - gap * 2) / 3f)
+        val dir = if (tabSel >= tabPrev) 1f else -1f
+        list.forEachIndexed { i, (id, title, sub) ->
+            val k = if (tabAt == 0L) ((now() - phaseAt - i * 60).toFloat() / 480f).coerceIn(0f, 1f)
+                    else ((now() - tabAt - i * 55).toFloat() / 420f).coerceIn(0f, 1f)
+            val p = spring(k, 0.9f)
+            if (k < 1f) v.requestFrame()
+            val base = RectF(box.left, top + i * (rh + gap), box.right, top + i * (rh + gap) + rh)
+            val dim = id == "fix" && !hasText
+            val a = k.coerceIn(0f, 1f) * (if (dim) 0.55f else 1f)
+            val pr = if (pressed == "tile:$id") 0.97f else 1f
             c.save()
-            c.translate(0f, (1f - p.coerceAtMost(1f)) * dp(22f))
+            c.translate((1f - p) * dp(40f) * dir, 0f)
             c.scale(pr, pr, base.centerX(), base.centerY())
-            val rad = min(dp(22f), base.height() / 2)
-            v.fill.color = (if (isOpen) lerpColor(t.key, t.accent, 0.10f * cp) else t.key).let { it.alpha(((max(it ushr 24, 90)) * a).toInt()) }
+            val rad = min(dp(22f), rh / 2)
+            v.fill.color = t.key.let { it.alpha(((max(it ushr 24, 90)) * a).toInt()) }
             c.drawRoundRect(base, rad, rad, v.fill)
             if (t.glass == 2) v.liquidRim(c, base, rad, false, a)
-            // header row: animated drawing, big title, one clear sentence
-            val headH = min(base.height(), max(small, if (isOpen) dp(76f) else base.height()))
-            val isz = min(dp(56f), headH - dp(10f))
-            val ill = RectF(base.left + dp(10f), base.top + headH / 2 - isz / 2, base.left + dp(10f) + isz, base.top + headH / 2 + isz / 2)
-            illustrate(c, t, cat.ill, ill, a)
+            val isz = rh - dp(14f)
+            val ill = RectF(base.left + dp(8f), base.centerY() - isz / 2, base.left + dp(8f) + isz, base.centerY() + isz / 2)
+            illustrate(c, t, when (id) { "quick" -> "translate"; "fullscreen" -> "summary"; else -> id }, ill, a)
             v.text.textAlign = Paint.Align.LEFT
-            val tx = ill.right + dp(12f); val maxW = base.right - tx - dp(36f)
-            v.text.typeface = v.gsfMed; v.text.textSize = dp(16.5f); v.text.color = t.text.alpha((255 * a).toInt())
-            c.drawText(cat.title, tx, base.top + headH / 2 - dp(3f), v.text)
+            val tx = ill.right + dp(12f); val maxW = base.right - tx - dp(12f)
+            v.text.typeface = v.gsfMed; v.text.textSize = dp(16f); v.text.color = t.text.alpha((255 * a).toInt())
+            c.drawText(title, tx, base.centerY() - dp(3f), v.text)
             v.text.typeface = v.gsf; v.text.textSize = dp(13f); v.text.color = t.hint.alpha((((t.hint ushr 24) and 255) * a).toInt())
-            c.drawText(android.text.TextUtils.ellipsize(cat.sub, v.text, maxW, android.text.TextUtils.TruncateAt.END).toString(), tx, base.top + headH / 2 + dp(16f), v.text)
-            // chevron that turns when the card opens (or an arrow for direct actions)
-            val chx = base.right - dp(22f); val chy = base.top + headH / 2
-            v.stroke.shader = null; v.stroke.color = t.hint.alpha((200 * a).toInt()); v.stroke.strokeWidth = dp(2f)
-            c.save(); c.translate(chx, chy)
-            if (cat.chips.isEmpty()) { c.drawLine(-dp(5f), 0f, dp(5f), 0f, v.stroke); c.drawLine(dp(1f), -dp(4f), dp(5f), 0f, v.stroke); c.drawLine(dp(1f), dp(4f), dp(5f), 0f, v.stroke) }
-            else {
-                val rot = if (isOpen) 180f * cp else if (prevCat == cat.id) 180f * (1f - cp) else 0f
-                c.rotate(rot); c.drawLine(-dp(5f), -dp(2.5f), 0f, dp(2.5f), v.stroke); c.drawLine(0f, dp(2.5f), dp(5f), -dp(2.5f), v.stroke)
-            }
-            c.restore()
-            hits += "cat:${cat.id}" to RectF(base.left, base.top, base.right, base.top + headH)
-            // the choices unfold under the header, one after another
-            if (cat.chips.isNotEmpty() && (isOpen || prevCat == cat.id) && base.height() > headH + dp(20f)) {
-                c.save(); c.clipRect(base)
-                var cx = base.left + dp(12f); var cy = base.top + headH + dp(2f)
-                val chH = dp(48f)
-                cat.chips.forEachIndexed { k, (cid, label) ->
-                    val kp = if (isOpen) spring(((now() - catAt - 90 - k * 70).toFloat() / 420f).coerceIn(0f, 1f), 1.3f) else 1f - cp
-                    if (kp > 0f && kp < 1f) v.requestFrame()
-                    v.text.typeface = v.gsfMed; v.text.textSize = dp(15f)
-                    val cw = v.text.measureText(label) + dp(60f)
-                    if (cx + cw > base.right - dp(12f)) { cx = base.left + dp(12f); cy += chH + dp(8f) }
-                    val r = RectF(cx, cy, cx + cw, cy + chH)
-                    val dim = cid == "fix" && !hasText
-                    c.save(); c.scale(kp.coerceAtLeast(0f), kp.coerceAtLeast(0f), r.centerX(), r.centerY())
-                    v.fill.color = if (pressed == "tile:$cid") t.accent else t.accent.alpha(if (dim) 30 else 60)
-                    c.drawRoundRect(r, chH / 2, chH / 2, v.fill)
-                    illustrate(c, t, cid, RectF(r.left + dp(6f), r.top + dp(6f), r.left + dp(6f) + chH - dp(12f), r.bottom - dp(6f)), if (dim) 0.5f else 1f)
-                    v.text.color = (if (pressed == "tile:$cid") t.accentText else t.text).let { if (dim) it.alpha(120) else it }
-                    c.drawText(label, r.left + dp(48f), r.centerY() + dp(5.5f), v.text)
-                    c.restore()
-                    if (isOpen) hits += "tile:$cid" to r
-                    cx += cw + dp(8f)
-                }
-                if (isOpen && !hasText && cat.id == "write") {
-                    v.text.typeface = v.gsf; v.text.textSize = dp(12f); v.text.color = t.hint
-                    c.drawText("Fixa min text: skriv eller markera text först", base.left + dp(14f), min(base.bottom - dp(10f), cy + chH + dp(22f)), v.text)
-                }
-                c.restore()
-            }
+            c.drawText(android.text.TextUtils.ellipsize(sub, v.text, maxW, android.text.TextUtils.TruncateAt.END).toString(), tx, base.centerY() + dp(16f), v.text)
             v.text.textAlign = Paint.Align.CENTER
             c.restore()
+            hits += "tile:$id" to base
         }
     }
 
@@ -2701,7 +2688,9 @@ internal class GeminiPanel(private val v: KeyboardView) {
             id == "tile:ask" -> { v.closeGemini(); l.geminiScreen() }
             id.startsWith("rep:") -> { val i = id.substring(4).toInt(); replyList.getOrNull(i)?.let { l.clipPaste(it) }; v.closeGemini() }
             id == "a:back" -> go(Phase.CHOOSE)
-            id == "hback" && phase == Phase.CHOOSE -> setCat(null)
+            id.startsWith("tab:") -> { val k = id.substring(4).toInt(); if (k != tabSel) { tabPrev = tabSel; tabSel = k; tabAt = now(); l.feedback() } }
+            id == "tile:quick" -> { v.closeGemini(); l.quickTranslate() }
+            id == "tile:fullscreen" -> { v.closeGemini(); l.geminiTranslateScreen("Svenska") }
             id.startsWith("cat:") -> {
                 val cid = id.substring(4)
                 if (cid == "understand") { v.closeGemini(); l.quickTranslate() }

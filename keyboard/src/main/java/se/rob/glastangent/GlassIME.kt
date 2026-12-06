@@ -43,7 +43,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         Thread { Sounds.preload(this) }.start()
         try { getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(clipListener) } catch (_: Exception) { }
         try {
-            android.app.WallpaperManager.getInstance(this).addOnColorsChangedListener({ _, _ -> Pal.refresh(this); applyTheme() },
+            android.app.WallpaperManager.getInstance(this).addOnColorsChangedListener({ colors, which -> if ((which and android.app.WallpaperManager.FLAG_SYSTEM) != 0) { Pal.refresh(this, colors); applyTheme() } },
                 android.os.Handler(mainLooper))
         } catch (_: Exception) { }
         try { wm.addCrossWindowBlurEnabledListener(mainExecutor, blurListener) } catch (_: Exception) { }

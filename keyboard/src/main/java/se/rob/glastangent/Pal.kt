@@ -20,19 +20,21 @@ object Pal {
     @Volatile var status = ""
     @Volatile var shown: Int? = null
 
-    fun refresh(ctx: Context) {
-        val s = when (Prefs.colorSource(ctx)) {
-            0 -> {
-                val wm = WallpaperManager.getInstance(ctx)
-                val c = try { wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM) ?: wm.getWallpaperColors(WallpaperManager.FLAG_LOCK) } catch (_: Exception) { null }
-                // pick the most colourful of the wallpaper's main colours, like Monet's scoring
-                val cand = listOfNotNull(c?.primaryColor, c?.secondaryColor, c?.tertiaryColor).map { it.toArgb() }
-                val best = cand.maxByOrNull { Hct.fromInt(it).chroma.coerceAtMost(48.0) + if (it == cand.first()) 6.0 else 0.0 }
-                status = if (best == null) "Kunde inte läsa bakgrundsbildens färger – använder One UI:s palett" else "Från bakgrundsbilden"
-                best
-            }
-            1 -> { status = "Egen färg"; Prefs.customSeed(ctx) }
-            else -> { status = "One UI:s färgpalett"; null }
+    /** Always from the home screen wallpaper, like Pixel – never One UI's palette. */
+    fun refresh(ctx: Context, fresh: android.app.WallpaperColors? = null) {
+        val s = run {
+            val wm = WallpaperManager.getInstance(ctx)
+            val c = fresh ?: try { wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM) ?: wm.getWallpaperColors(WallpaperManager.FLAG_LOCK) } catch (_: Exception) { null }
+            // pick the most colourful of the wallpaper's main colours, like Monet's scoring
+            val cand = listOfNotNull(c?.primaryColor, c?.secondaryColor, c?.tertiaryColor).map { it.toArgb() }
+            val best = cand.maxByOrNull { Hct.fromInt(it).chroma.coerceAtMost(48.0) + if (it == cand.first()) 6.0 else 0.0 }
+            val sp = ctx.getSharedPreferences("glas", Context.MODE_PRIVATE)
+            if (best != null) {
+                sp.edit().putInt("wallSeed", best).apply()
+                status = "Från din hemskärmsbakgrund"; best
+            } else if (sp.contains("wallSeed")) {
+                status = "Från din hemskärmsbakgrund (senast lästa)"; sp.getInt("wallSeed", 0)
+            } else { status = "Väntar på bakgrundens färger"; 0xFF4C6EF5.toInt() }
         }
         shown = s
         if (s == seed && (s == null || pals != null)) return

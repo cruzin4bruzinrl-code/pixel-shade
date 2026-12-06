@@ -63,13 +63,14 @@ class SettingsActivity : Activity() {
             group.check(7000 + Prefs.theme(this))
             group.setOnCheckedChangeListener { _, id -> Prefs.setTheme(this, id - 7000); refreshPreview() }
             c.addView(group)
-            c.addView(label("Färger (Pixel- och glasteman)", 15f, fg).apply { setPadding(0, dp(12f), 0, 0) })
+            c.addView(label("Färger: följer din hemskärmsbakgrund, som på Pixel", 15f, fg).apply { setPadding(0, dp(12f), 0, 0) })
             val src = RadioGroup(this)
             listOf("Från bakgrundsbilden (som Pixel)", "Egen färg", "One UI:s färgpalett").forEachIndexed { i, n ->
                 src.addView(RadioButton(this).apply { id = 7300 + i; text = n; setTextColor(fg) })
             }
             src.check(7300 + Prefs.colorSource(this))
             src.setOnCheckedChangeListener { _, id -> Prefs.setColorSource(this, id - 7300); colorsChanged() }
+            src.visibility = View.GONE   // colours always come from the wallpaper
             c.addView(src)
             colorStatus = label("", 13f, fg2)
             c.addView(colorStatus)
@@ -80,11 +81,7 @@ class SettingsActivity : Activity() {
                     setOnClickListener { Prefs.setCustomSeed(this@SettingsActivity, col.toInt()); Prefs.setColorSource(this@SettingsActivity, 1); src.check(7301); colorsChanged() }
                 }, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(8f) })
             }
-            c.addView(HorizontalScrollView(this).apply { addView(row) })
-            c.addView(button("Hämta färg från en bild…") {
-                try { startActivityForResult(Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*"), 42) }
-                catch (_: Exception) { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 42) }
-            })
+
             backdropStatus = label("", 14f, fg).apply { setPadding(0, dp(10f), 0, 0) }
             c.addView(backdropStatus)
             c.addView(button("Slå på riktig oskärpa (Tillgänglighet)") {
