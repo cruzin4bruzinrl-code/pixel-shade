@@ -351,7 +351,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private fun dropShift(p: Float) = (keysTop + keysH) * 0.25f * p.coerceIn(0f, 1f)
     private fun fittedH() = if (panelMode()) contentH() else contentH() - dropShift(if (dropDrag || dropSim) dropStartH else dropP)
     /** The grip: its own thin band above everything, so resizing never presses a tool by mistake. */
-    private val gripH get() = dp(16f)
+    private val gripH get() = 0f   // F1: no grip any more – size lives in the settings button
     private var dropStartH = 0f
     private var dropRaw0 = 0f
     /** While the size handle is held the window stays at its tallest; the board is drawn at its live size at the bottom. */
@@ -1000,14 +1000,20 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private var panelAt = 0L
     private var volDrag = false
     private val volTrack = RectF()
+    // F1: tap ⚙ → a size slider in the strip, with the keyboard changing live under your thumb
+    private var sizePanel = false
+    private var sizeSliding = false
+    private val sizeTrack = RectF()
     private fun drawStrip(c: Canvas) {
         stripSlots.clear()
         if (mode == Mode.GEMINI) { gem.drawHeader(c, t); return }
         if (mode == Mode.CLIP) { clip.drawHeader(c, t); return }
         if (mode == Mode.TOOLS) { tools.drawHeader(c, t); return }
         if (soundPanel) { drawSoundPanel(c); return }
+        if (sizePanel) { drawSizePanel(c); return }
         composeText?.let { drawCompose(c, it); return }
         liveLang?.let { drawLive(c, it); return }
+        tip?.let { if (suggestions.isEmpty() && recent == null) { drawTip(c, it); return } }
         val showSug = mode != Mode.EMOJI && suggestions.isNotEmpty()
         val showOldSug = mode != Mode.EMOJI && oldSuggestions.isNotEmpty()
         // word → word: a gentle in-place crossfade; toolbar ↔ words: a slower soft fade
@@ -1041,6 +1047,22 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         return r.right
     }
 
+    // F8: three short first-run tips, one per opening, shown in place of the toolbar for a few seconds
+    var tip: String? = null
+        set(v) { field = v; tipAt = now(); invalidate() }
+    private var tipAt = 0L
+    private fun drawTip(c: Canvas, s: String) {
+        val p = ease(prog(tipAt, 320)); if (p < 1f) animating = true
+        val h = stripH; val L = kbL + side + dp(4f); val R = kbR - side - dp(4f)
+        val r = RectF(L, dp(7f) + (1f - p) * dp(8f), R, h - dp(7f) + (1f - p) * dp(8f))
+        stripSlots += "tip" to r
+        fill.color = t.accent.alpha(60).mul(p); c.drawRoundRect(r, r.height() / 2, r.height() / 2, fill)
+        icon(c, Ic.LIGHTBULB, r.left + dp(20f), r.centerY(), 18f, t.text.mul(p), false)
+        text.typeface = gsfMed; text.textSize = dp(14f); text.textAlign = Paint.Align.LEFT; text.color = t.text.mul(p)
+        c.drawText(TextUtils.ellipsize(s, text, r.width() - dp(48f), TextUtils.TruncateAt.END).toString(), r.left + dp(38f), r.centerY() + dp(5f), text)
+        text.textAlign = Paint.Align.CENTER
+    }
+
     /** Chat translation bar: language pill, live translation of your text (tap to use it), stop. */
     private fun drawLive(c: Canvas, lang: String) {
         val h = stripH; val L = kbL + side + dp(4f); val R = kbR - side - dp(4f)
@@ -1062,6 +1084,13 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         text.typeface = gsf; text.textSize = dp(14.5f)
         val s = if (livePreview.isEmpty()) (if (lang == "Svenska") "Skriv – översättningen syns här" else "Skriv på svenska – översättningen syns här") else livePreview
         val dim = livePreview.isEmpty() || liveIsNote
+        if (liveIsNote && livePreview.startsWith("Hämtar")) {   // working: a soft pulse travelling through the pill
+            animating = true
+            val ph = (now() % 1200L) / 1200f
+            fill.color = t.accent.alpha(50).mul(ip)
+            val px = prev.left + prev.width() * ph
+            c.save(); c.clipRect(prev); c.drawRect(px - dp(40f), prev.top, px + dp(40f), prev.bottom, fill); c.restore()
+        }
         text.color = (if (dim) t.hint else t.text).mul(ip * (0.4f + 0.6f * pp))
         var disp = s
         val avail = prev.width() - dp(24f)
@@ -1135,7 +1164,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             if (ip < 1f) animating = true
             val label = rc.text?.replace('\n', ' ')?.trim()?.let { if (Clips.looksSecret(it)) "••••••••" else it } ?: "Skärmbild"
             text.typeface = gsfMed; text.textSize = dp(14f)
-            val maxW = (hide.left - startX) * 0.62f
+            val maxW = (hide.left - startX) * 0.58f
             val cw = min(maxW, text.measureText(label) + dp(if (rc.uri != null) 58f else 50f))
             val chip = RectF(startX, dp(7f) + (1f - ip) * dp(8f), startX + cw, h - dp(7f) + (1f - ip) * dp(8f))
             if (live) stripSlots += "r:chip" to chip
@@ -1239,6 +1268,51 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         text.color = (if (pressedSlot == "i:style") t.accentText else t.modText).mul(a)
         c.drawText(name, chip.centerX() + dp(10f), chip.centerY() + dp(4.5f), text)
         icon(c, Ic.CHECK, done.centerX(), done.centerY() + dy, 22f, t.modText.mul(a), false)
+    }
+
+    private fun drawSizePanel(c: Canvas) {
+        val a = ease(prog(panelAt, 220)); if (a < 1f) animating = true
+        val h = stripH; val L = kbL + side; val R = kbR - side
+        val dy = (1f - a) * dp(8f)
+        val more = RectF(R - dp(100f), dp(7f), R - dp(48f), h - dp(7f))
+        val done = RectF(R - dp(44f), 0f, R, h)
+        stripSlots += "z:more" to more; stripSlots += "z:done" to done
+        text.typeface = gsfMed; text.textSize = dp(13f); text.textAlign = Paint.Align.LEFT; text.color = t.modText.mul(a)
+        val lab = if (kbSize() < 0.33f) "Kompakt" else if (kbSize() < 0.66f) "Normal" else "Luftig"
+        c.drawText(lab, L + dp(10f), h / 2 + dp(4.5f) + dy, text)
+        text.textAlign = Paint.Align.CENTER
+        sizeTrack.set(L + dp(84f), h / 2 - dp(3f) + dy, more.left - dp(18f), h / 2 + dp(3f) + dy)
+        fill.color = t.mod.mul(a); c.drawRoundRect(sizeTrack, dp(3f), dp(3f), fill)
+        for (k in 0..2) { fill.color = t.hint.alpha(110).mul(a); c.drawCircle(sizeTrack.left + sizeTrack.width() * k / 2f, sizeTrack.centerY(), dp(2.2f), fill) }
+        val x = sizeTrack.left + sizeTrack.width() * kbSize()
+        fill.color = t.accent.mul(a)
+        c.drawRoundRect(sizeTrack.left, sizeTrack.top, x, sizeTrack.bottom, dp(3f), dp(3f), fill)
+        c.drawCircle(x, sizeTrack.centerY(), dp(if (sizeSliding) 12f else 10f), fill)
+        fill.color = (if (pressedSlot == "z:more") t.accent else t.mod).mul(a)
+        c.drawRoundRect(more, more.height() / 2, more.height() / 2, fill)
+        icon(c, Ic.SETTINGS, more.centerX(), more.centerY(), 18f, (if (pressedSlot == "z:more") t.accentText else t.modText).mul(a), false)
+        icon(c, Ic.CHECK, done.centerX(), done.centerY() + dy, 22f, t.modText.mul(a), false)
+    }
+
+    private fun sizeSlideStart(x: Float) {
+        sizeSliding = true; size0 = kbSize(); lastSizeTick = (size0 * 10).toInt()
+        dragStartH = height
+        sizeLive = 1f; dragWinH = contentH().toInt(); sizeLive = size0      // tall window while sliding: the app stays put
+        l.onSizeDrag(true); requestLayout(); sizeSlideTo(x)
+    }
+    private fun sizeSlideTo(x: Float) {
+        if (sizeTrack.width() <= 0f) return
+        val ns = ((x - sizeTrack.left) / sizeTrack.width()).coerceIn(0f, 1f)
+        if (abs(ns - sizeLive) > 0.002f) {
+            sizeLive = ns
+            val tick = (ns * 10).toInt(); if (tick != lastSizeTick) { lastSizeTick = tick; l.feedback() }
+            relayout(); invalidate()
+        }
+    }
+    private fun sizeSlideEnd() {
+        sizeSliding = false; Prefs.setKbSize(context, kbSize())
+        dragWinH = 0; dragStartH = 0
+        l.onSizeDrag(false); requestLayout(); relayout(); invalidate()
     }
 
     private val sideHits = ArrayList<Pair<String, RectF>>()
@@ -1510,7 +1584,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     private fun cardContentH(): Float {
         val items = transItems ?: return 0f
-        if (transNote != null) return dp(96f)
+        if (transNote != null) return dp(if (transNote!!.contains("Tillgänglighet")) 134f else 96f)
         if (items.isEmpty()) return dp(74f)
         val w = (width * 0.8f).toInt() - dp(28f).toInt()
         var h = dp(40f)
@@ -1545,6 +1619,15 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             val sl = cardLayout(transNote!!, 14f, w, 3, gsf)
             cardText.color = t.text
             c.save(); c.translate(L + dp(6f), dp(36f)); sl.draw(c); c.restore()
+            if (transNote!!.contains("Tillgänglighet")) {
+                text.typeface = gsfMed; text.textSize = dp(14f)
+                val bw = text.measureText("Slå på") + dp(36f)
+                val br = RectF(R - bw - dp(6f), h - dp(42f), R - dp(6f), h - dp(8f))
+                fill.color = if (transPressed == "a11y") t.pressed else t.accent
+                c.drawRoundRect(br, br.height() / 2, br.height() / 2, fill)
+                text.color = t.accentText; c.drawText("Slå på", br.centerX(), br.centerY() + dp(5f), text)
+                transHits += "a11y" to br
+            }
             return
         }
         if (items.isEmpty()) {
@@ -1566,7 +1649,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         var y = dp(40f)
         items.forEachIndexed { i, (o, tr) ->
             val k = ((now() - transAt - i * 90).toFloat() / 380f).coerceIn(0f, 1f)
-            val sp = if (k <= 0f) 0f else { val c1 = 1.3f; val x = k - 1f; 1f + (c1 + 1f) * x * x * x + c1 * x * x }
+            val sp = if (k <= 0f) 0f else { val c1 = 0.9f; val x = k - 1f; 1f + (c1 + 1f) * x * x * x + c1 * x * x }
             if (k < 1f) animating = true
             val sl = cardLayout(tr, 16f, w, 3, gsf); val so = cardLayout(o, 12.5f, w, 1, gsf)
             var mw = 0f; for (li in 0 until sl.lineCount) mw = max(mw, sl.getLineWidth(li))
@@ -1649,6 +1732,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 if (p != null && transHits.any { it.first == p && it.second.contains(x, y) }) {
                     l.feedback()
                     if (p == "full") l.fullScreenTranslate()
+                    else if (p == "a11y") l.openA11y()
                     else if (p.startsWith("m:")) transItems?.getOrNull(p.substring(2).toInt())?.let { l.clipCopy(it.second) }
                 }
                 invalidate()
@@ -1875,10 +1959,13 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 if (y < keysTop && soundPanel && x > volTrack.left - dp(12f) && x < volTrack.right + dp(12f)) {
                     volDrag = true; setVolumeAt(x); return true
                 }
+                if (y < keysTop && sizePanel && x > sizeTrack.left - dp(16f) && x < sizeTrack.right + dp(16f)) {
+                    sizeSlideStart(x); return true
+                }
                 if (y < keysTop) {
                     pressedSlot = stripSlots.firstOrNull { it.second.contains(x, y) }?.first
                     if (pressedSlot != null) { l.feedback(); l.sound(Sounds.KEY); invalidate() }
-                    if (pressedSlot?.startsWith("t:") == true || (pressedSlot == null && suggestions.isEmpty() && !soundPanel)) postDelayed(toolsLong, 520)
+                    if (!sizePanel && (pressedSlot?.startsWith("t:") == true || (pressedSlot == null && suggestions.isEmpty() && !soundPanel))) postDelayed(toolsLong, 600)
                     return true
                 }
                 val kr = hit(x, y)
@@ -1918,6 +2005,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             }
             MotionEvent.ACTION_MOVE -> {
                 if (volDrag) { setVolumeAt(e.x); return true }
+                if (sizeSliding) { sizeSlideTo(e.x); return true }
                 for (i in 0 until e.pointerCount) ptrs[e.getPointerId(i)]?.let { it.x = e.getX(i); it.y = e.getY(i) }
                 if (checkSplit()) return true
                 val p = ptrs[primary] ?: return true
@@ -1951,6 +2039,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val id = e.getPointerId(e.actionIndex)
                 if (volDrag) { volDrag = false; l.sound(Sounds.KEY); invalidate(); return true }
+                if (sizeSliding) { sizeSlideEnd(); return true }
                 if (splitting) {
                     ptrs.remove(id)
                     if (ptrs.isEmpty() || e.actionMasked == MotionEvent.ACTION_UP) endSplit()
@@ -1973,7 +2062,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                     primary = -1
                 } else commit(resolve(p, kr))
             }
-            MotionEvent.ACTION_CANCEL -> { volDrag = false; pressedSlot = null; pressedEmoji = null; if (splitting) endSplit() else cancelAll() }
+            MotionEvent.ACTION_CANCEL -> { if (sizeSliding) sizeSlideEnd(); volDrag = false; pressedSlot = null; pressedEmoji = null; if (splitting) endSplit() else cancelAll() }
         }
         return true
     }
@@ -2117,6 +2206,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     private fun stripTap(s: String) {
         if (s == "c:send") { l.composeSend(); return }
+        if (s == "tip") { tip = null; stripAt = now(); return }
         if (s == "live:stop") { l.liveTranslateToggle(); return }
         if (s == "live:apply") { l.liveApply(); return }
         if (s == "live:lang") { openGeminiLang(); return }
@@ -2135,7 +2225,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 "clip" -> openClip()
                 "vol" -> { soundPanel = true; panelAt = now(); invalidate() }
                 "pal" -> l.onCycleTheme()
-                "set" -> l.onSettings()
+                "set" -> { sizePanel = true; panelAt = now(); invalidate() }
                 "hand" -> if (oneOn()) animOne(0f, sideP) else animOne(1f, Prefs.oneSide(context))
                 "kbd" -> l.onPickIme()
                 "tr" -> l.quickTranslate()
@@ -2157,6 +2247,10 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 if (!Prefs.sound(context)) Prefs.setSound(context, true)
                 l.sound(Sounds.KEY); postDelayed({ l.sound(Sounds.SPACE) }, 150); invalidate() }
             "done" -> { soundPanel = false; stripAt = now(); invalidate() }
+        }
+        if (s.startsWith("z:")) when (s.substring(2)) {
+            "done" -> { sizePanel = false; stripAt = now(); invalidate() }
+            "more" -> { sizePanel = false; l.onSettings() }
         }
     }
 }
@@ -2370,7 +2464,9 @@ internal class GeminiPanel(private val v: KeyboardView) {
     private val catH = FloatArray(3)
     private fun setCat(id: String?) { prevCat = openCat; openCat = id; catAt = now(); v.listener.feedback(); v.invalidate() }
 
-    private fun spring(f: Float, c1: Float = 1.1f): Float { if (f <= 0f) return 0f; val x = f.coerceAtMost(1f) - 1f; return 1f + (c1 + 1f) * x * x * x + c1 * x * x }
+    /** The one panel spring (F7): soft, a hint of settle, the same everywhere. */
+    @Suppress("UNUSED_PARAMETER")
+    private fun spring(f: Float, c1: Float = 0.9f): Float { if (f <= 0f) return 0f; val k = 0.9f; val x = f.coerceAtMost(1f) - 1f; return 1f + (k + 1f) * x * x * x + k * x * x }
 
     // ---- "Vad vill du göra?": three tabs on top, the active tab's choices as big rows below ----
     private var tabSel = 0
@@ -2380,27 +2476,28 @@ internal class GeminiPanel(private val v: KeyboardView) {
 
     private fun tiles(c: Canvas, t: KbTheme, box: RectF) {
         val hasText = sources.any { it.second.isNotBlank() }
-        val tabs = listOf("Förstå", "Skriv", "Skärmen")
+        // translation has one home now: the globe. Gemini keeps writing and the screen.
+        val tabs = listOf("Skriv", "Från skärmen")
         val rows = listOf(
-            listOf(Triple("quick", "Översätt chatten", "Deras meddelanden på svenska – du svarar på deras språk"),
-                Triple("fullscreen", "Hela skärmen", "Allt som syns översätts till svenska")),
-            listOf(Triple("write", "Skriv åt mig", "Säg vad du vill ha – Gemini skriver"),
-                Triple("fix", "Fixa min text", if (hasText) "Rätta, korta, gör längre eller byt ton" else "Skriv eller markera text först"),
-                Triple("reply", "Svarsförslag", "Tre färdiga svar på chatten")),
-            listOf(Triple("scan", "Kopiera text", "Plocka valfri text från skärmen"),
-                Triple("summary", "Sammanfatta", "Det som syns, i tre korta punkter"),
-                Triple("ask", "Fråga Gemini", "Fråga om det som är på skärmen")),
+            listOf(Triple("write", "Skriv åt mig", "Säg vad – Gemini skriver"),
+                Triple("fix", "Fixa min text", if (hasText) "Rätta, korta, byt ton" else "Skriv text först"),
+                Triple("reply", "Svarsförslag", "Tre svar på chatten")),
+            listOf(Triple("scan", "Kopiera text", "Plocka text från skärmen"),
+                Triple("summary", "Sammanfatta", "Skärmen i tre punkter"),
+                Triple("ask", "Fråga Gemini", "Om det som syns")),
         )
+        if (tabSel > 1) tabSel = 0
+        if (tabPrev > 1) tabPrev = 0
         // tabs: pills with an indicator that glides to the chosen one
         val tabH = dp(40f)
         v.text.typeface = v.gsfMed; v.text.textSize = dp(15f)
         var x = box.left
-        for (k in 0..2) { tabW[k] = v.text.measureText(tabs[k]) + dp(36f); tabX[k] = x; x += tabW[k] + dp(8f) }
+        for (k in tabs.indices) { tabW[k] = v.text.measureText(tabs[k]) + dp(36f); tabX[k] = x; x += tabW[k] + dp(8f) }
         val tp = if (tabAt == 0L) 1f else spring(prog(tabAt, 380), 0.8f)
         if (tabAt != 0L && prog(tabAt, 380) < 1f) v.requestFrame()
         val ix = tabX[tabPrev] + (tabX[tabSel] - tabX[tabPrev]) * tp
         val iw = tabW[tabPrev] + (tabW[tabSel] - tabW[tabPrev]) * tp
-        for (k in 0..2) {
+        for (k in tabs.indices) {
             val r = RectF(tabX[k], box.top, tabX[k] + tabW[k], box.top + tabH)
             v.fill.color = if (pressed == "tab:$k") t.pressed else t.key.let { it.alpha(max(it ushr 24, 90)) }
             c.drawRoundRect(r, tabH / 2, tabH / 2, v.fill)
@@ -2408,7 +2505,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
         }
         v.fill.color = t.accent
         c.drawRoundRect(ix, box.top, ix + iw, box.top + tabH, tabH / 2, tabH / 2, v.fill)
-        for (k in 0..2) {
+        for (k in tabs.indices) {
             val on = k == tabSel
             v.text.color = if (on) lerpColor(t.text, t.accentText, tp) else t.text
             c.drawText(tabs[k], tabX[k] + tabW[k] / 2, box.top + tabH / 2 + dp(5.5f), v.text)
@@ -2455,7 +2552,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
         var y = box.top + dp(4f)
         replyList.forEachIndexed { i, s ->
             val k = ((now() - phaseAt - i * 110).toFloat() / 420f).coerceIn(0f, 1f)
-            val p = if (k <= 0f) 0f else { val c1 = 1.5f; val x = k - 1f; 1f + (c1 + 1f) * x * x * x + c1 * x * x }
+            val p = if (k <= 0f) 0f else { val c1 = 0.9f; val x = k - 1f; 1f + (c1 + 1f) * x * x * x + c1 * x * x }
             body.typeface = v.gsf; body.textSize = dp(15f); body.color = t.text
             val maxW = (box.width() * 0.86f).toInt()
             val sl = StaticLayout.Builder.obtain(s, 0, s.length, body, maxW - dp(32f).toInt()).setMaxLines(3)

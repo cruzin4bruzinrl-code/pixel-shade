@@ -151,6 +151,14 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         v.reloadSize()
         v.resetTransient()
         if (!restarting) {
+            // F8: first-run tips, one per opening
+            val sp1 = getSharedPreferences("glas", MODE_PRIVATE)
+            val ti = sp1.getInt("tipIdx", 0)
+            val tips = listOf("Håll på mellanslaget och dra – flytta markören", "Tryck på ⚙ för att ändra tangentbordets storlek", "Jordgloben översätter chatten åt dig")
+            if (ti < tips.size) {
+                sp1.edit().putInt("tipIdx", ti + 1).apply()
+                v.tip = tips[ti]; v.postDelayed({ if (kv?.tip == tips[ti]) kv?.tip = null }, 7000)
+            }
             // glass: stay invisible until the screen behind has been captured, then rise in once (no double entry)
             if (glassCapture()) { v.alpha = 0f; winBg.setColor(Color.TRANSPARENT) } else v.playEnter()
             offerRecent()
@@ -653,7 +661,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         v.transNote = null; v.transFrom = null; v.transItems = emptyList()
         v.liveLang = Prefs.chatLang(this); v.livePreview = ""
         if (!Backdrop.available()) {
-            v.transNote = "För att läsa chatten: slå på \"Glastangent – glasbakgrund\" under Tillgänglighet (en gång). Du kan ändå skriva – det översätts till ${Prefs.chatLang(this).lowercase()}."
+            v.transNote = "För att läsa chatten behöver Glastangent se skärmen (Tillgänglighet, en gång). Du kan redan skriva – det blir ${Prefs.chatLang(this).lowercase()}."
             return
         }
         val loc = IntArray(2); v.getLocationOnScreen(loc)

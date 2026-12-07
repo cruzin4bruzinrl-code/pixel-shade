@@ -49,8 +49,10 @@ object Prefs {
     fun offR(c: Context) = sp(c).getFloat("offR", 0f)
     fun setHandOffsets(c: Context, l: Float, r: Float) = sp(c).edit().putFloat("offL", l).putFloat("offR", r).apply()
     fun tools(c: Context): List<String> {
+        // F3: four calm tools by default (emoji already has its own key); once, older setups get the same
+        if (!sp(c).getBoolean("tools4", false)) { sp(c).edit().putBoolean("tools4", true).putBoolean("trAdded", true).apply(); setTools(c, listOf("gem", "tr", "clip", "set")) }
         val saved = sp(c).getString("tools", null)?.split(',')?.filter { it in Tools.all }
-            ?: return listOf("gem", "tr", "mood", "clip", "vol", "pal", "set")
+            ?: return listOf("gem", "tr", "clip", "set")
         // the translate button is new: put it next to Gemini once
         if (!sp(c).getBoolean("trAdded", false)) {
             sp(c).edit().putBoolean("trAdded", true).apply()
