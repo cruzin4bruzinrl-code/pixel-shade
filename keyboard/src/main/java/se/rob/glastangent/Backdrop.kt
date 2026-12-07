@@ -15,7 +15,22 @@ class BackdropService : AccessibilityService() {
     override fun onServiceConnected() { instance = this }
     override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
     override fun onUnbind(intent: android.content.Intent?): Boolean { if (instance === this) instance = null; return super.onUnbind(intent) }
-    override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
+    // When you land on the home screen, look at it once in a while: the keyboard takes its colour from what
+    // the wallpaper really looks like right now (Samsung's dynamic wallpapers change without telling apps).
+    private var lastHome = 0L
+    private val homePkg by lazy {
+        packageManager.resolveActivity(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName
+    }
+    override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+        if (e?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (e.packageName?.toString() != homePkg) return
+        val now = System.currentTimeMillis()
+        if (now - lastHome < 90_000) return
+        lastHome = now
+        android.os.Handler(mainLooper).postDelayed({
+            shot { b -> if (b != null) Thread { Pal.homeSeen(this, b) }.start() }
+        }, 700)   // let the launcher's opening animation settle
+    }
     override fun onInterrupt() {}
 
     fun shot(done: (Bitmap?) -> Unit) {

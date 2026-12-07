@@ -40,6 +40,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         dict = Dict.get(this)
         Crash.install(this)
         Pal.refresh(this)
+        Pal.onChange = { applyTheme() }
         Thread { Sounds.preload(this) }.start()
         try { getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(clipListener) } catch (_: Exception) { }
         try {

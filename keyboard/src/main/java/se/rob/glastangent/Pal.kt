@@ -33,6 +33,10 @@ object Pal {
             val best = cand.firstOrNull { Hct.fromInt(it).chroma >= 5.0 } ?: cand.firstOrNull()
             lastCandidates = cand
             val sp = ctx.getSharedPreferences("glas", Context.MODE_PRIVATE)
+            if (sp.contains("homeSeed")) {   // what the home screen really looks like beats what the wallpaper reports
+                status = "Från din hemskärm, som den ser ut nu"
+                return@run sp.getInt("homeSeed", 0)
+            }
             // the old choice could have cached a blue picked from a detail: forget it once
             if (!sp.getBoolean("wallSeed2", false)) sp.edit().putBoolean("wallSeed2", true).remove("wallSeed").apply()
             val pick = best ?: try {
@@ -60,6 +64,25 @@ object Pal {
     }
 
     /** Seed colour from a picked image (Material quantizer + score, as Pixel's wallpaper picker does). */
+    /** Called with a picture of the home screen: its biggest (non-grey) colour area is the seed. */
+    fun homeSeen(ctx: Context, b: android.graphics.Bitmap) {
+        val seed = try {
+            val sc = 96f / maxOf(b.width, b.height)
+            val sm = android.graphics.Bitmap.createScaledBitmap(b, maxOf(1, (b.width * sc).toInt()), maxOf(1, (b.height * sc).toInt()), true)
+            val px = IntArray(sm.width * sm.height); sm.getPixels(px, 0, sm.width, 0, 0, sm.width, sm.height)
+            val q = com.google.android.material.color.utilities.QuantizerCelebi.quantize(px, 32)
+            // the largest area wins (the wallpaper), not the most colourful (an icon or a widget)
+            val byArea = q.entries.sortedByDescending { it.value }
+            (byArea.firstOrNull { Hct.fromInt(it.key).chroma >= 5.0 && it.value > px.size * 0.12 } ?: byArea.firstOrNull())?.key
+        } catch (_: Throwable) { null } ?: return
+        val sp = ctx.getSharedPreferences("glas", Context.MODE_PRIVATE)
+        if (sp.getInt("homeSeed", 0) == seed) return
+        sp.edit().putInt("homeSeed", seed).apply()
+        android.os.Handler(android.os.Looper.getMainLooper()).post { refresh(ctx); onChange?.invoke() }
+    }
+    /** The keyboard listens to repaint when the home screen colour changes. */
+    @Volatile var onChange: (() -> Unit)? = null
+
     fun seedFromBitmap(b: android.graphics.Bitmap): Int? = try {
         val sc = minOf(1f, 128f / maxOf(b.width, b.height))
         val sm = android.graphics.Bitmap.createScaledBitmap(b, maxOf(1, (b.width * sc).toInt()), maxOf(1, (b.height * sc).toInt()), true)
