@@ -34,6 +34,7 @@ object Pal {
             lastCandidates = cand
             val sp = ctx.getSharedPreferences("glas", Context.MODE_PRIVATE)
             if (!sp.getBoolean("homeSeed2", false)) sp.edit().putBoolean("homeSeed2", true).remove("homeSeed").apply()
+            if (sp.contains("homeSeed") && Hct.fromInt(sp.getInt("homeSeed", 0)).tone < 12) sp.edit().remove("homeSeed").apply()
             if (sp.contains("homeSeed")) {   // what the home screen really looks like beats what the wallpaper reports
                 status = "Från din hemskärm, som den ser ut nu"
                 return@run sp.getInt("homeSeed", 0)
@@ -90,6 +91,8 @@ object Pal {
         val dh = kotlin.math.abs(h1.hue - h2.hue).let { minOf(it, 360 - it) }
         if (kotlin.math.abs(h1.tone - h2.tone) > 8 || (minOf(h1.chroma, h2.chroma) > 8 && dh > 20)) return
         val seed = s2
+        // a black (or blown-out) frame is a capture that went wrong – never a wallpaper colour to follow
+        if (Hct.fromInt(seed).tone < 12 || Hct.fromInt(seed).tone > 97) return
         val sp = ctx.getSharedPreferences("glas", Context.MODE_PRIVATE)
         if (sp.getInt("homeSeed", 0) == seed) return
         sp.edit().putInt("homeSeed", seed).apply()

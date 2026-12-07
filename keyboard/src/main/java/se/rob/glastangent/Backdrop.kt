@@ -44,6 +44,7 @@ class BackdropService : AccessibilityService() {
     }
     override fun onInterrupt() {}
 
+
     fun shot(done: (Bitmap?) -> Unit) {
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
