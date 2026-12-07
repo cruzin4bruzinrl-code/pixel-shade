@@ -19,22 +19,34 @@ object Pal {
     /** What the colours come from, shown in settings. */
     @Volatile var status = ""
     @Volatile var shown: Int? = null
+    @Volatile var lastCandidates: List<Int> = emptyList()
 
     /** Always from the home screen wallpaper, like Pixel – never One UI's palette. */
     fun refresh(ctx: Context, fresh: android.app.WallpaperColors? = null) {
         val s = run {
             val wm = WallpaperManager.getInstance(ctx)
-            val c = fresh ?: try { wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM) ?: wm.getWallpaperColors(WallpaperManager.FLAG_LOCK) } catch (_: Exception) { null }
-            // pick the most colourful of the wallpaper's main colours, like Monet's scoring
+            // the home screen only – the lock screen can be a different picture with other colours
+            val c = fresh ?: try { wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM) } catch (_: Exception) { null }
+            // like Pixel: the wallpaper's dominant colour wins, unless it is practically grey;
+            // a small colourful detail must never take over (that is what made the keyboard blue)
             val cand = listOfNotNull(c?.primaryColor, c?.secondaryColor, c?.tertiaryColor).map { it.toArgb() }
-            val best = cand.maxByOrNull { Hct.fromInt(it).chroma.coerceAtMost(48.0) + if (it == cand.first()) 6.0 else 0.0 }
+            val best = cand.firstOrNull { Hct.fromInt(it).chroma >= 5.0 } ?: cand.firstOrNull()
+            lastCandidates = cand
             val sp = ctx.getSharedPreferences("glas", Context.MODE_PRIVATE)
-            if (best != null) {
-                sp.edit().putInt("wallSeed", best).apply()
-                status = "Från din hemskärmsbakgrund"; best
+            // the old choice could have cached a blue picked from a detail: forget it once
+            if (!sp.getBoolean("wallSeed2", false)) sp.edit().putBoolean("wallSeed2", true).remove("wallSeed").apply()
+            val pick = best ?: try {
+                // no colours reported (some live wallpapers): read the picture itself, if Android lets us
+                (wm.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.let { seedFromBitmap(it) }
+            } catch (_: Throwable) { null }
+            if (pick != null) {
+                sp.edit().putInt("wallSeed", pick).apply()
+                status = "Från din hemskärmsbakgrund"; pick
+            } else if (false) {
+                null
             } else if (sp.contains("wallSeed")) {
                 status = "Från din hemskärmsbakgrund (senast lästa)"; sp.getInt("wallSeed", 0)
-            } else { status = "Väntar på bakgrundens färger"; 0xFF4C6EF5.toInt() }
+            } else { status = "Kunde inte läsa bakgrunden – neutral grå"; 0xFF7A7A72.toInt() }
         }
         shown = s
         if (s == seed && (s == null || pals != null)) return
