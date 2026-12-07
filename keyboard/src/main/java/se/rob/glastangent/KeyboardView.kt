@@ -703,7 +703,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val ch = cardH()
         if (ch > 0f) {
             // the grip and card always sit at the very top of the window, right above the (possibly shrunken) board
-            c.save(); c.translate(0f, -off)
+            c.save()
             withAlpha(c, 1f - exitP) {
                 drawGrip(c)
                 if (ch > gripH) { c.save(); c.translate(0f, gripH); drawTransCard(c, ch - gripH); c.restore() }
@@ -1590,29 +1590,31 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private var gripping = false
     private fun gripTouch(e: MotionEvent) {
         when (e.actionMasked) {
+            // full width always: dragging changes the key height and the space between keys
             MotionEvent.ACTION_DOWN -> {
                 if (panelMode()) return
-                gripping = true; dropDrag = true; dropSim = false; pressedSlot = null
+                gripping = true; pressedSlot = null
                 removeCallbacks(longPress); removeCallbacks(repeat)
-                dropStart = dropP; dropRaw0 = e.rawY; lastDragT = now(); sizeAt = now()
-                dragStartH = height; dropStartH = dropP; dragWinH = contentH().toInt()
+                size0 = kbSize(); dropRaw0 = e.rawY; sizeAt = now(); lastSizeTick = (size0 * 10).toInt()
+                dragStartH = height
+                sizeLive = 1f; dragWinH = contentH().toInt(); sizeLive = size0   // window at its tallest while you drag
                 l.onSizeDrag(true); requestLayout(); l.feedback(); invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!gripping) return
-                val t1 = now(); val dt = ((t1 - lastDragT) / 1000f).coerceAtLeast(0.001f)
-                val np = (dropStart + (e.rawY - dropRaw0) / dp(170f)).coerceIn(0f, 1f)
-                val tick = (np * 10).toInt(); if (tick != (dropP * 10).toInt()) l.feedback()
-                dropV = ((np - dropP) / dt).coerceIn(-12f, 12f); dropP = np; lastDragT = t1
-                invalidate()
+                val ns = (size0 + (dropRaw0 - e.rawY) / dp(20f * letterRows())).coerceIn(0f, 1f)
+                if (abs(ns - sizeLive) > 0.002f) {
+                    sizeLive = ns
+                    val tick = (ns * 10).toInt(); if (tick != lastSizeTick) { lastSizeTick = tick; l.feedback() }
+                    relayout(); invalidate()
+                }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (!gripping) return
-                gripping = false; dropDrag = false; sizeAt = now()
-                val tg = dropP.let { if (it < 0.05f) 0f else it }
-                dropV = 0f; animateDrop(tg); Prefs.setDropLevel(context, tg)
-                if (abs(tg - dropP) < 0.003f) { dropP = tg; dropSim = false; post { dragWinH = 0; dragStartH = 0; dropStartH = dropP; l.onSizeDrag(false); requestLayout() } }
-                invalidate()
+                gripping = false; sizeAt = now()
+                Prefs.setKbSize(context, kbSize())
+                dragWinH = 0; dragStartH = 0
+                l.onSizeDrag(false); requestLayout(); relayout(); invalidate()
             }
         }
     }
@@ -1627,7 +1629,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fill.color = if (k > 0.01f) lerpColor(t.hint.alpha(120), t.accent, k) else t.hint.alpha(120)
         c.drawRoundRect(width / 2f - w / 2, cy - hh / 2, width / 2f + w / 2, cy + hh / 2, hh / 2, hh / 2, fill)
         if (gripping) {
-            val pct = "${(100 - 25 * dropP).roundToInt()} %"
+            val pct = if (kbSize() < 0.33f) "Kompakt" else if (kbSize() < 0.66f) "Normal" else "Luftig"
             text.typeface = gsfMed; text.textSize = dp(12f); text.color = t.accentText
             val lw = text.measureText(pct) + dp(20f)
             fill.color = t.accent
@@ -1795,8 +1797,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val shift = height - contentH() + cardH()
-        if (e.actionMasked == MotionEvent.ACTION_DOWN) cardTouching = e.y < cardH()
-        if (cardTouching) { cardTouch(e, 0f); return true }
+        val offT = height - contentH()
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) cardTouching = e.y - offT < cardH()
+        if (cardTouching) { cardTouch(e, offT); return true }
         if (shift != 0f) {
             val ev = MotionEvent.obtain(e); ev.offsetLocation(0f, -shift)
             val r = touchMapped(ev); ev.recycle(); return r

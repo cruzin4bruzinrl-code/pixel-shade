@@ -34,7 +34,7 @@ object Prefs {
     fun dropLevel(c: Context): Float {
         // sizes saved by the old strip-drag could leave the board stuck small: start fresh once
         if (!sp(c).getBoolean("dropV2", false)) { sp(c).edit().putBoolean("dropV2", true).putFloat("dropLevel", 0f).apply() }
-        return sp(c).getFloat("dropLevel", 0f)
+        return 0f   // the board always fills the full width now; size = key height
     }
     fun setDropLevel(c: Context, v: Float) = sp(c).edit().putFloat("dropLevel", v).apply()
     /** Split keyboard gap as a fraction of the width (0 = whole). */
