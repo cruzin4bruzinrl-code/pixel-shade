@@ -38,6 +38,22 @@ object Pal {
                 status = "Från din hemskärm, som den ser ut nu"
                 return@run sp.getInt("homeSeed", 0)
             }
+            // next best: the wallpaper picture itself (Samsung can report stale colours for it)
+            val wid = try { wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM) } catch (_: Throwable) { -1 }
+            if (wid >= 0 && sp.getInt("wallPicId", -2) == wid && sp.contains("wallPicSeed")) {
+                status = "Från bakgrundsbilden"; return@run sp.getInt("wallPicSeed", 0)
+            }
+            val picSeed = try {
+                (wm.peekDrawable() ?: wm.drawable)?.let { d ->
+                    val bm = android.graphics.Bitmap.createBitmap(96, 200, android.graphics.Bitmap.Config.ARGB_8888)
+                    val cv = android.graphics.Canvas(bm); d.setBounds(0, 0, 96, 200); d.draw(cv)
+                    dominantPublic(bm)
+                }
+            } catch (_: Throwable) { null }
+            if (picSeed != null) {
+                sp.edit().putInt("wallPicId", wid).putInt("wallPicSeed", picSeed).apply()
+                status = "Från bakgrundsbilden"; return@run picSeed
+            }
             // the old choice could have cached a blue picked from a detail: forget it once
             if (!sp.getBoolean("wallSeed2", false)) sp.edit().putBoolean("wallSeed2", true).remove("wallSeed").apply()
             val pick = best ?: try {
@@ -79,6 +95,8 @@ object Pal {
         sp.edit().putInt("homeSeed", seed).apply()
         android.os.Handler(android.os.Looper.getMainLooper()).post { refresh(ctx); onChange?.invoke() }
     }
+
+    fun dominantPublic(b: android.graphics.Bitmap): Int? = dominant(b)
 
     private fun dominant(b: android.graphics.Bitmap): Int? {
         val seed = try {
