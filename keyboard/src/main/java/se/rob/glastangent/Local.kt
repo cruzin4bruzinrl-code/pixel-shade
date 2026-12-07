@@ -23,7 +23,14 @@ object Local {
         "Ryska" to "ru", "Ukrainska" to "uk", "Kinesiska" to "zh", "Japanska" to "ja", "Somaliska" to "so",
         "Thailändska" to "th", "Indonesiska" to "id", "Portugisiska" to "pt", "Nederländska" to "nl", "Danska" to "da",
         "Norska" to "no", "Grekiska" to "el", "Rumänska" to "ro", "Ungerska" to "hu", "Tjeckiska" to "cs", "Kroatiska" to "hr",
-        "Albanska" to "sq", "Hindi" to "hi", "Vietnamesiska" to "vi", "Koreanska" to "ko", "Tagalog" to "tl", "Malajiska" to "ms")
+        "Albanska" to "sq", "Hindi" to "hi", "Vietnamesiska" to "vi", "Koreanska" to "ko", "Tagalog" to "tl", "Malajiska" to "ms",
+        // every other language the phone can translate offline
+        "Afrikaans" to "af", "Bengali" to "bn", "Bulgariska" to "bg", "Esperanto" to "eo", "Estniska" to "et",
+        "Galiciska" to "gl", "Georgiska" to "ka", "Gujarati" to "gu", "Haitiska" to "ht", "Hebreiska" to "he",
+        "Iriska" to "ga", "Isländska" to "is", "Kannada" to "kn", "Katalanska" to "ca", "Lettiska" to "lv",
+        "Litauiska" to "lt", "Makedonska" to "mk", "Maltesiska" to "mt", "Marathi" to "mr", "Slovakiska" to "sk",
+        "Slovenska" to "sl", "Swahili" to "sw", "Tamil" to "ta", "Telugu" to "te", "Urdu" to "ur",
+        "Vitryska" to "be", "Walesiska" to "cy")
 
     /** Which language the text is in, as a Swedish name ("Thailändska"), or null if unclear or Swedish. */
     fun detect(text: String, done: (String?) -> Unit) {

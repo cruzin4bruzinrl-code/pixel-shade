@@ -379,7 +379,7 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
     private fun drawLangSheet(c: Canvas, w: Float, bottom: Float) {
         val p = easeBack(prog(langAt, 320)).coerceAtMost(1.03f)
         val cols = 3; val ch = dp(44f); val gap = dp(8f)
-        val rows = (Gemini.languages.size + cols - 1) / cols
+        val rows = (Gemini.common.size + cols - 1) / cols
         val sheetH = rows * (ch + gap) + dp(16f)
         val sheet = RectF(dp(14f), bottom - sheetH, w - dp(14f), bottom)
         c.save()
@@ -387,7 +387,7 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
         fill.color = 0xF4202024.toInt(); fill.alpha = (244 * p.coerceAtMost(1f)).toInt()
         c.drawRoundRect(sheet, dp(28f), dp(28f), fill); fill.alpha = 255
         val cw = (sheet.width() - dp(24f) - gap * (cols - 1)) / cols
-        Gemini.languages.forEachIndexed { i, l ->
+        Gemini.common.forEachIndexed { i, l ->
             val ip = ease(((now() - langAt - i * 14).toFloat() / 260f).coerceIn(0f, 1f))
             val r = RectF(sheet.left + dp(12f) + (i % cols) * (cw + gap), sheet.top + dp(8f) + (i / cols) * (ch + gap) + (1f - ip) * dp(8f), 0f, 0f)
             r.right = r.left + cw; r.bottom = r.top + ch

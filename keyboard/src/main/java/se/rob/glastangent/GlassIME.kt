@@ -151,6 +151,8 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         v.showGemini = Prefs.geminiButton(this) && !password && !numPassword
         v.reloadSize()
         v.resetTransient()
+        // moving to another app closes the translation (it was about that chat)
+        if (kv?.liveLang != null && transPkg != null && ei.packageName != transPkg) stopTranslate()
         if (!restarting) {
             // F8: first-run tips, one per opening
             val sp1 = getSharedPreferences("glas", MODE_PRIVATE)
@@ -659,6 +661,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     override fun quickTranslate() {
         val v = kv ?: return
         if (v.liveLang != null || v.transItems != null) { stopTranslate(); return }
+        transPkg = currentInputEditorInfo?.packageName
         v.transNote = null; v.transFrom = null; v.transItems = emptyList()
         v.liveLang = Prefs.chatLang(this); v.livePreview = ""
         if (!Backdrop.available()) {
@@ -694,6 +697,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         }
     }
 
+    private var transPkg: String? = null
     private fun stopTranslate() {
         kv?.transItems = null; kv?.transNote = null
         kv?.liveLang = null; kv?.livePreview = ""

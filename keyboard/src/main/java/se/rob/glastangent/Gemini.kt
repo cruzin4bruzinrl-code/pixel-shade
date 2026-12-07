@@ -56,8 +56,11 @@ object Gemini {
 
     val compose = Action("compose", "Komponera", "Skriv en färdig text enligt beskrivningen nedan, på samma språk som beskrivningen om inget annat anges.", insert = true)
 
-    val languages = listOf("Svenska", "Engelska", "Spanska", "Tyska", "Franska", "Italienska", "Polska", "Finska",
-        "Arabiska", "Persiska", "Turkiska", "Ryska", "Ukrainska", "Somaliska", "Kinesiska", "Japanska")
+    /** The most used first, then every other language in alphabetical order. */
+    val common = listOf("Svenska", "Engelska", "Spanska", "Tyska", "Franska", "Arabiska", "Finska", "Norska", "Danska",
+        "Polska", "Turkiska", "Persiska", "Ryska", "Ukrainska", "Italienska", "Portugisiska", "Thailändska", "Indonesiska",
+        "Kinesiska", "Japanska", "Koreanska", "Hindi", "Vietnamesiska", "Somaliska")
+    val languages = common + Local.codes.keys.filter { it !in common }.sorted()
 
     fun translateAction(lang: String) = Action("tr", "Till " + lang.lowercase(), "Översätt texten till naturlig ${lang.lowercase()}.", lang = lang)
 

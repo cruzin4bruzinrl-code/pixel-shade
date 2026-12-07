@@ -1588,7 +1588,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (items.isEmpty()) return dp(74f)
         val w = (width * 0.8f).toInt() - dp(28f).toInt()
         var h = dp(40f)
-        for ((o, tr) in items) h += cardLayout(tr, 16f, w, 3, gsf).height + cardLayout(o, 12.5f, w, 1, gsf).height + dp(26f)
+        for ((o, tr) in items) h += cardLayout(tr, 16f, w, 3, gsf).height + (if (o.trim().equals(tr.trim(), true)) 0 else cardLayout(o, 12.5f, w, 1, gsf).height) + dp(26f)
         return min(h + dp(6f), dp(300f))
     }
 
@@ -1605,7 +1605,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val L = side + dp(4f); val R = width - side - dp(4f)
         // header: what is happening, and "Hela skärmen" for the big view
         text.textAlign = Paint.Align.LEFT; text.typeface = gsfMed; text.textSize = dp(13f); text.color = t.hint
-        val head = when { transNote != null -> "Översätt"; items.isEmpty() -> "Läser chatten…"; else -> "${transFrom ?: "Deras språk"} → svenska" }
+        val same = items.isNotEmpty() && items.all { it.first.trim().equals(it.second.trim(), true) }
+        val head = when { transNote != null -> "Översätt"; items.isEmpty() -> "Läser chatten…"; same -> "Redan på svenska"; else -> "${transFrom ?: "Deras språk"} → svenska" }
         c.drawText(head, L + dp(6f), dp(25f), text)
         if (transNote == null) {
             text.textAlign = Paint.Align.RIGHT; text.color = t.accent
@@ -1651,10 +1652,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             val k = ((now() - transAt - i * 90).toFloat() / 380f).coerceIn(0f, 1f)
             val sp = if (k <= 0f) 0f else { val c1 = 0.9f; val x = k - 1f; 1f + (c1 + 1f) * x * x * x + c1 * x * x }
             if (k < 1f) animating = true
-            val sl = cardLayout(tr, 16f, w, 3, gsf); val so = cardLayout(o, 12.5f, w, 1, gsf)
+            val dup = o.trim().equals(tr.trim(), true)
+            val sl = cardLayout(tr, 16f, w, 3, gsf); val so = cardLayout(if (dup) " " else o, 12.5f, w, 1, gsf)
             var mw = 0f; for (li in 0 until sl.lineCount) mw = max(mw, sl.getLineWidth(li))
             for (li in 0 until so.lineCount) mw = max(mw, so.getLineWidth(li))
-            val bh = sl.height + so.height + dp(18f)
+            val bh = sl.height + (if (dup) 0 else so.height) + dp(18f)
             val r = RectF(L, y, L + mw + dp(28f), y + bh)
             if (r.bottom > h) return@forEachIndexed
             c.save(); c.scale(sp, sp, r.left, r.bottom)
@@ -1663,7 +1665,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             cardText.textSize = dp(16f); cardText.typeface = gsf; cardText.color = t.text
             c.save(); c.translate(r.left + dp(14f), r.top + dp(8f)); sl.draw(c); c.restore()
             cardText.textSize = dp(12.5f); cardText.color = t.hint
-            c.save(); c.translate(r.left + dp(14f), r.top + dp(10f) + sl.height); so.draw(c); c.restore()
+            if (!dup) { c.save(); c.translate(r.left + dp(14f), r.top + dp(10f) + sl.height); so.draw(c); c.restore() }
             c.restore()
             transHits += "m:$i" to r
             y += bh + dp(8f)
@@ -2755,23 +2757,30 @@ internal class GeminiPanel(private val v: KeyboardView) {
         v.text.typeface = v.gsf; v.text.textSize = dp(13.5f); v.text.color = t.hint
         c.drawText(if (langForChat) "Översätt det du skriver till:" else if (langForScreen) "Översätt hela skärmen till:" else "Översätt texten till:", box.left + dp(4f), box.top + dp(14f), v.text)
         v.text.textAlign = Paint.Align.CENTER
-        val cols = 4; val gap = dp(6f); val ch = dp(36f)
+        val cols = 3; val gap = dp(6f); val ch = dp(40f)
         val cw = (box.width() - gap * (cols - 1)) / cols
         val last = if (langForChat) Prefs.chatLang(v.context) else Prefs.lastLang(v.context)
-        Gemini.languages.forEachIndexed { i, l ->
-            val p = ease(((now() - phaseAt - i * 18).toFloat() / 240f).coerceIn(0f, 1f))
+        // all languages; drag up and down to see them all
+        val list = Gemini.languages
+        val rowsN = (list.size + cols - 1) / cols
+        maxScroll = max(0f, dp(24f) + rowsN * (ch + gap) - box.height())
+        val sy = scroll.coerceIn(0f, maxScroll)
+        c.save(); c.clipRect(box.left - dp(4f), box.top + dp(20f), box.right + dp(4f), box.bottom + dp(6f))
+        list.forEachIndexed { i, l ->
+            val p = ease(((now() - phaseAt - min(i, 24) * 14).toFloat() / 240f).coerceIn(0f, 1f))
             val x = box.left + (i % cols) * (cw + gap)
-            val y = box.top + dp(24f) + (i / cols) * (ch + gap) + (1f - p) * dp(10f)
+            val y = box.top + dp(24f) + (i / cols) * (ch + gap) + (1f - p) * dp(10f) - sy
             val r = RectF(x, y, x + cw, y + ch)
-            if (r.bottom > box.bottom + dp(4f)) return@forEachIndexed
+            if (r.bottom < box.top + dp(20f) || r.top > box.bottom + dp(6f)) return@forEachIndexed
             val sel = l == last || pressed == "l:$l"
             v.fill.color = (if (sel) t.accent else t.mod).let { it.alpha(((it ushr 24) * p).toInt()) }
             c.drawRoundRect(r, ch / 2, ch / 2, v.fill)
             v.text.typeface = v.gsfMed; v.text.textSize = dp(13.5f)
             v.text.color = (if (sel) t.accentText else t.modText).let { it.alpha(((it ushr 24) * p).toInt()) }
-            c.drawText(l, r.centerX(), r.centerY() + dp(4.5f), v.text)
+            c.drawText(android.text.TextUtils.ellipsize(l, v.text, cw - dp(10f), android.text.TextUtils.TruncateAt.END).toString(), r.centerX(), r.centerY() + dp(4.5f), v.text)
             hits += "l:$l" to r
         }
+        c.restore()
     }
 
     private fun buttons(c: Canvas, t: KbTheme, r: RectF, a: Float, list: List<Pair<String, String>>) {
@@ -2808,7 +2817,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
                     lenLevel = nl; v.invalidate(); return
                 }
                 if (abs(e.y - downY) > dp(10f)) { dragged = true; if (phase == Phase.RESULT) pressed = null }
-                if (phase == Phase.RESULT && dragged) { scroll = (scroll - (e.y - lastY)).coerceIn(0f, maxScroll) }
+                if ((phase == Phase.RESULT || phase == Phase.LANG) && dragged) { scroll = (scroll - (e.y - lastY)).coerceIn(0f, maxScroll) }
                 lastY = e.y
                 v.invalidate()
             }
