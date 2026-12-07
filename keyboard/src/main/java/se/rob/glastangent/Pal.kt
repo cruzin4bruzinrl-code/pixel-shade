@@ -39,24 +39,10 @@ object Pal {
                 status = "Från din hemskärm, som den ser ut nu"
                 return@run sp.getInt("homeSeed", 0)
             }
-            // next best: the wallpaper picture itself (Samsung can report stale colours for it)
-            val wid = try { wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM) } catch (_: Throwable) { -1 }
-            if (wid >= 0 && sp.getInt("wallPicId", -2) == wid && sp.contains("wallPicSeed")) {
-                status = "Från bakgrundsbilden"; return@run sp.getInt("wallPicSeed", 0)
-            }
-            val picSeed = try {
-                (wm.peekDrawable() ?: wm.drawable)?.let { d ->
-                    val bm = android.graphics.Bitmap.createBitmap(96, 200, android.graphics.Bitmap.Config.ARGB_8888)
-                    val cv = android.graphics.Canvas(bm); d.setBounds(0, 0, 96, 200); d.draw(cv)
-                    dominantPublic(bm)
-                }
-            } catch (_: Throwable) { null }
-            if (picSeed != null) {
-                sp.edit().putInt("wallPicId", wid).putInt("wallPicSeed", picSeed).apply()
-                status = "Från bakgrundsbilden"; return@run picSeed
-            }
+            // (the wallpaper picture itself is not used: on Samsung it can be an old or default picture)
+            sp.edit().remove("wallPicSeed").remove("wallPicId").apply()
             // the old choice could have cached a blue picked from a detail: forget it once
-            if (!sp.getBoolean("wallSeed2", false)) sp.edit().putBoolean("wallSeed2", true).remove("wallSeed").apply()
+            sp.edit().remove("wallSeed").apply()   // an old remembered colour is never better than the home screen
             val pick = best ?: try {
                 // no colours reported (some live wallpapers): read the picture itself, if Android lets us
                 (wm.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.let { seedFromBitmap(it) }
@@ -66,9 +52,9 @@ object Pal {
                 status = "Från din hemskärmsbakgrund"; pick
             } else if (false) {
                 null
-            } else if (sp.contains("wallSeed")) {
-                status = "Från din hemskärmsbakgrund (senast lästa)"; sp.getInt("wallSeed", 0)
-            } else { status = "Kunde inte läsa bakgrunden – neutral grå"; 0xFF7A7A72.toInt() }
+            } else if (false) {
+                0
+            } else { status = "Väntar på hemskärmen – neutral grå tills dess"; 0xFF808080.toInt() }
         }
         shown = s
         if (s == seed && (s == null || pals != null)) return
