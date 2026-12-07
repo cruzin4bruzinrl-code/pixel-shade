@@ -1064,7 +1064,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     }
 
     /** Chat translation bar: language pill, live translation of your text (tap to use it), stop. */
-    private fun drawLive(c: Canvas, lang: String) {
+    private fun drawLive(c: Canvas, lang0: String) {
+        val ask = lang0 == "?"
+        val lang = if (ask) "Välj språk" else lang0
         val h = stripH; val L = kbL + side + dp(4f); val R = kbR - side - dp(4f)
         val ip = ease(prog(stripAt, 260)); if (ip < 1f) animating = true
         text.typeface = gsfMed; text.textSize = dp(13f)
@@ -1073,6 +1075,12 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val close = RectF(R - dp(40f), 0f, R, h)
         val prev = RectF(pill.right + dp(6f), dp(5f), close.left - dp(4f), h - dp(5f))
         stripSlots += "live:lang" to pill; stripSlots += "live:stop" to close; stripSlots += "live:apply" to prev
+        if (ask) {   // a soft breathing ring: "pick their language first"
+            animating = true
+            val br = ((kotlin.math.sin(now() / 260.0) + 1) / 2).toFloat()
+            fill.color = t.accent.alpha((70 * br).toInt()).mul(ip)
+            c.drawRoundRect(pill.left - dp(4f) * br, pill.top - dp(4f) * br, pill.right + dp(4f) * br, pill.bottom + dp(4f) * br, pill.height(), pill.height(), fill)
+        }
         fill.color = t.accent.mul(ip); c.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, fill)
         icon(c, Ic.GLOBE, pill.left + dp(16f), pill.centerY(), 16f, t.accentText.mul(ip), false)
         text.textAlign = Paint.Align.LEFT; text.color = t.accentText.mul(ip)
@@ -1082,7 +1090,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fill.color = (if (pressedSlot == "live:apply") t.pressed else t.mod).mul(ip)
         c.drawRoundRect(prev, prev.height() / 2, prev.height() / 2, fill)
         text.typeface = gsf; text.textSize = dp(14.5f)
-        val s = if (livePreview.isEmpty()) (if (lang == "Svenska") "Skriv – översättningen syns här" else "Skriv på svenska – översättningen syns här") else livePreview
+        val s = if (livePreview.isEmpty()) (if (ask) "Vilket språk skriver de?" else "Skriv – blir ${lang.lowercase()}") else livePreview
         val dim = livePreview.isEmpty() || liveIsNote
         if (liveIsNote && livePreview.startsWith("Hämtar")) {   // working: a soft pulse travelling through the pill
             animating = true
@@ -1582,7 +1590,46 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         }
     }
 
+    var transPicking = false
+        set(v) { field = v; requestLayout(); invalidate() }
+    private var pickScroll = 0f
+    private var pickMax = 0f
+    private var pickAt = 0L
+    private var pickDownY = 0f
+    private var pickLastY = 0f
+    private var pickDragged = false
+
+    /** Their language, chosen right here in the card – no trip to another panel. */
+    private fun drawPicker(c: Canvas, h: Float) {
+        transHits.clear()
+        val L = side + dp(4f); val R = width - side - dp(4f)
+        text.textAlign = Paint.Align.LEFT; text.typeface = gsfMed; text.textSize = dp(13f); text.color = t.hint
+        c.drawText("Vilket språk skriver de?", L + dp(6f), dp(25f), text)
+        text.textAlign = Paint.Align.CENTER
+        val cols = 3; val gap = dp(6f); val ch = dp(40f)
+        val cw = (R - L - gap * (cols - 1)) / cols
+        val list = Gemini.languages
+        val top = dp(38f)
+        pickMax = max(0f, ((list.size + cols - 1) / cols) * (ch + gap) - (h - top - dp(6f)))
+        val sy = pickScroll.coerceIn(0f, pickMax)
+        val cur = liveLang
+        c.save(); c.clipRect(0f, top - dp(2f), width.toFloat(), h)
+        list.forEachIndexed { i, l ->
+            val p = ease(((now() - pickAt - min(i, 18) * 14).toFloat() / 240f).coerceIn(0f, 1f)); if (p < 1f) animating = true
+            val x = L + (i % cols) * (cw + gap); val y = top + (i / cols) * (ch + gap) - sy + (1f - p) * dp(8f)
+            if (y + ch < top || y > h) return@forEachIndexed
+            val r = RectF(x, y, x + cw, y + ch)
+            val sel = l == cur || transPressed == "p:$l"
+            fill.color = (if (sel) t.accent else t.key).mul(p); c.drawRoundRect(r, ch / 2, ch / 2, fill)
+            text.typeface = gsfMed; text.textSize = dp(14f); text.color = (if (sel) t.accentText else t.text).mul(p)
+            c.drawText(TextUtils.ellipsize(l, text, cw - dp(10f), TextUtils.TruncateAt.END).toString(), r.centerX(), r.centerY() + dp(5f), text)
+            transHits += "p:$l" to r
+        }
+        c.restore()
+    }
+
     private fun cardContentH(): Float {
+        if (transPicking) return dp(236f)
         val items = transItems ?: return 0f
         if (transNote != null) return dp(if (transNote!!.contains("Tillgänglighet")) 134f else 96f)
         if (items.isEmpty()) return dp(74f)
@@ -1599,6 +1646,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     }
 
     private fun drawTransCard(c: Canvas, h: Float) {
+        if (transPicking) { drawPicker(c, h); return }
         val items = transItems ?: return
         transHits.clear()
         val p = ease(prog(transAt, 360)); if (p < 1f) animating = true
@@ -1727,6 +1775,23 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) gripping = false
         if (gripping || (e.actionMasked == MotionEvent.ACTION_DOWN && e.y - off < gripH + dp(6f))) { gripTouch(e); return }
         val x = e.x; val y = e.y - off - gripH
+        if (transPicking) {   // the language list scrolls; a tap picks
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { pickDownY = y; pickLastY = y; pickDragged = false; transPressed = transHits.lastOrNull { it.second.contains(x, y) }?.first; invalidate() }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(y - pickDownY) > dp(8f)) { pickDragged = true; transPressed = null }
+                    if (pickDragged) { pickScroll = (pickScroll - (y - pickLastY)).coerceIn(0f, pickMax); invalidate() }
+                    pickLastY = y
+                }
+                MotionEvent.ACTION_UP -> {
+                    val p = transPressed; transPressed = null
+                    if (!pickDragged && p != null && p.startsWith("p:")) { l.feedback(); l.setChatLang(p.substring(2)); transPicking = false }
+                    invalidate()
+                }
+                MotionEvent.ACTION_CANCEL -> { transPressed = null; invalidate() }
+            }
+            return
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { transPressed = transHits.lastOrNull { it.second.contains(x, y) }?.first; invalidate() }
             MotionEvent.ACTION_UP -> {
@@ -2211,7 +2276,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (s == "tip") { tip = null; stripAt = now(); return }
         if (s == "live:stop") { l.liveTranslateToggle(); return }
         if (s == "live:apply") { l.liveApply(); return }
-        if (s == "live:lang") { openGeminiLang(); return }
+        if (s == "live:lang") { transPicking = !transPicking; pickScroll = 0f; pickAt = now(); requestLayout(); invalidate(); return }
         if (s == "cal") { calChip?.let { l.addToCalendar(it) }; calChip = null; return }
         if (s == "c:close") { l.composeCancel(); return }
         if (s.startsWith("s:")) { l.onSuggestion(s.substring(2)); return }

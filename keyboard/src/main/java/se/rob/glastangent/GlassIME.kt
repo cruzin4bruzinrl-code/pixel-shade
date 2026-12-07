@@ -663,7 +663,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         if (v.liveLang != null || v.transItems != null) { stopTranslate(); return }
         transPkg = currentInputEditorInfo?.packageName
         v.transNote = null; v.transFrom = null; v.transItems = emptyList()
-        v.liveLang = Prefs.chatLang(this); v.livePreview = ""
+        v.liveLang = "?"; v.livePreview = ""; v.transPicking = false
         if (!Backdrop.available()) {
             v.transNote = "För att läsa chatten behöver Glastangent se skärmen (Tillgänglighet, en gång). Du kan redan skriva – det blir ${Prefs.chatLang(this).lowercase()}."
             return
@@ -679,14 +679,21 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
                 val w = top.width
                 val all = found.orEmpty().filter { it.box.top > sb }.sortedBy { it.box.top }
                 // their bubbles sit on the left, yours on the right
-                val theirs = all.filter { it.box.left < w * 0.3f && it.box.right < w * 0.88f }.ifEmpty { all }.takeLast(3)
+                val h = top.height
+                val real = all.filter { b ->
+                    val t = b.text.trim()
+                    b.box.bottom < h * 0.9f &&                                        // not the text field at the bottom
+                        !(t.length < 28 && (t.endsWith("…") || t.endsWith("...")))  // not a placeholder like "Meddelande …"
+                }
+                val theirs = real.filter { it.box.left < w * 0.3f && it.box.right < w * 0.88f }.ifEmpty { real }.takeLast(3)
                 if (theirs.isEmpty()) { kv?.transNote = "Hittade ingen text i chatten."; return@read }
                 val texts = theirs.map { it.text }
                 Local.detect(texts.joinToString(" ")) { lang ->
-                    val their = lang ?: Prefs.chatLang(this)
-                    kv?.transFrom = lang?.let { it }
-                    Prefs.setChatLang(this, their)
-                    if (kv?.liveLang != null) { kv?.liveLang = their; Local.fast("hej", their) { _, _ -> }; scheduleLive() }
+                    kv?.transFrom = lang
+                    if (kv?.liveLang != null) {
+                        if (lang != null) { Prefs.setChatLang(this, lang); kv?.liveLang = lang; Local.fast("hej", lang) { _, _ -> }; scheduleLive() }
+                        else { kv?.liveLang = "?"; kv?.livePreview = "" }   // not sure: ask, never guess
+                    }
                     Local.translate(texts, "Svenska", { }) { out, err ->
                         if (kv?.transItems == null) return@translate
                         if (out == null) kv?.transNote = err ?: "Kunde inte översätta."
@@ -699,7 +706,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     private var transPkg: String? = null
     private fun stopTranslate() {
-        kv?.transItems = null; kv?.transNote = null
+        kv?.transItems = null; kv?.transNote = null; kv?.transPicking = false
         kv?.liveLang = null; kv?.livePreview = ""
     }
 
@@ -728,6 +735,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     private fun runLive() {
         val v = kv ?: return
         val lang = v.liveLang ?: return
+        if (lang == "?") { v.livePreview = ""; liveReady = false; return }
         val txt = fieldText()?.trim().orEmpty()
         if (txt.isEmpty()) { v.livePreview = ""; return }
         val my = ++liveSeq

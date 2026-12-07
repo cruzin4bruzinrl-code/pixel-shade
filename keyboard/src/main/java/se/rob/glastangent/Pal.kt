@@ -33,7 +33,7 @@ object Pal {
             val best = cand.firstOrNull { Hct.fromInt(it).chroma >= 5.0 } ?: cand.firstOrNull()
             lastCandidates = cand
             val sp = ctx.getSharedPreferences("glas", Context.MODE_PRIVATE)
-            if (!sp.getBoolean("homeSeed2", false)) sp.edit().putBoolean("homeSeed2", true).remove("homeSeed").apply()
+            if (!sp.getBoolean("homeSeed3", false)) sp.edit().putBoolean("homeSeed2", true).putBoolean("homeSeed3", true).remove("homeSeed").apply()
             if (sp.contains("homeSeed") && Hct.fromInt(sp.getInt("homeSeed", 0)).tone < 12) sp.edit().remove("homeSeed").apply()
             if (sp.contains("homeSeed")) {   // what the home screen really looks like beats what the wallpaper reports
                 status = "Från din hemskärm, som den ser ut nu"
@@ -116,12 +116,22 @@ object Pal {
             val sm = android.graphics.Bitmap.createScaledBitmap(b, maxOf(1, (b.width * sc).toInt()), maxOf(1, (b.height * sc).toInt()), true)
             val px = IntArray(sm.width * sm.height); sm.getPixels(px, 0, sm.width, 0, 0, sm.width, sm.height)
             val q = com.google.android.material.color.utilities.QuantizerCelebi.quantize(px, 32)
-            // the largest area wins (the wallpaper), not the most colourful (an icon or a widget)
-            val byArea = q.entries.sortedByDescending { it.value }
-            // the wallpaper must fill a good part of the screen; otherwise this was not the home screen
-            val top = byArea.firstOrNull() ?: return null
-            if (top.value < px.size * 0.25) return null
-            (byArea.firstOrNull { Hct.fromInt(it.key).chroma >= 5.0 && it.value > px.size * 0.2 } ?: top).key
+            val n = px.size.toDouble()
+            // A gradient wallpaper splits into many shades of one hue, so look at hues, not single shades:
+            // the hue that covers the most screen (±20°) wins – a wallpaper, never a small icon or widget.
+            val hct = q.entries.map { Triple(Hct.fromInt(it.key), it.value / n, it.key) }
+            val tinted = hct.filter { it.first.chroma >= 3.0 }
+            if (tinted.sumOf { it.second } < 0.15) {
+                // practically grey: the most common shade, as a neutral seed
+                return hct.maxByOrNull { it.second }?.third
+            }
+            fun near(a: Double, b: Double) = kotlin.math.abs(a - b).let { minOf(it, 360 - it) } <= 20
+            val best = tinted.maxByOrNull { c -> tinted.filter { near(it.first.hue, c.first.hue) }.sumOf { it.second } } ?: return null
+            val group = tinted.filter { near(it.first.hue, best.first.hue) }
+            val w = group.sumOf { it.second }
+            if (w < 0.12) return hct.maxByOrNull { it.second }?.third     // the "colour" is only small things: stay neutral
+            val chroma = (group.sumOf { it.first.chroma * it.second } / w).coerceAtMost(40.0)
+            Hct.from(best.first.hue, chroma, 50.0).toInt()
         } catch (_: Throwable) { null }
         return seed
     }
