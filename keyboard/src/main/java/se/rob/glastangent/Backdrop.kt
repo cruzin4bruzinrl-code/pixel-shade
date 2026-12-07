@@ -35,7 +35,7 @@ class BackdropService : AccessibilityService() {
         // two looks, a second apart: an animation or a passing app makes them disagree, and then we keep the old colour
         h.postDelayed({
             shot { a ->
-                if (a == null) return@shot
+                if (a == null) { getSharedPreferences("glas", MODE_PRIVATE).edit().putString("homeDiag", "Hemskärm: skärmbild nekades").apply(); return@shot }
                 h.postDelayed({
                     shot { b -> if (b != null) Thread { Pal.homeSeen(this, a, b) }.start() }
                 }, 1000)

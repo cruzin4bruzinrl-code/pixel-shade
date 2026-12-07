@@ -237,7 +237,7 @@ class SettingsActivity : Activity() {
     private fun colorsChanged() {
         Pal.refresh(this)
         val hex = Pal.shown?.let { String.format("#%06X", it and 0xFFFFFF) } ?: "—"
-        if (::colorStatus.isInitialized) colorStatus.text = "${Pal.status} · $hex" + (if (Pal.lastCandidates.isNotEmpty()) "\nBakgrundens färger: " + Pal.lastCandidates.joinToString(" ") { String.format("#%06X", it and 0xFFFFFF) } else "\nBakgrunden rapporterade inga färger")
+        if (::colorStatus.isInitialized) colorStatus.text = "${Pal.status} · $hex" + "\n" + Pal.homeDiag(this) + (if (Pal.lastCandidates.isNotEmpty()) "\nBakgrundens färger: " + Pal.lastCandidates.joinToString(" ") { String.format("#%06X", it and 0xFFFFFF) } else "\nBakgrunden rapporterade inga färger")
         refreshPreview()
     }
 

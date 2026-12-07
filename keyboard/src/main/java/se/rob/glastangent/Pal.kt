@@ -83,16 +83,25 @@ object Pal {
 
     /** Seed colour from a picked image (Material quantizer + score, as Pixel's wallpaper picker does). */
     /** Called with a picture of the home screen: its biggest (non-grey) colour area is the seed. */
+    /** What the last look at the home screen found (shown in settings, to see why colours do or don't follow). */
+    fun homeDiag(ctx: Context) = ctx.getSharedPreferences("glas", Context.MODE_PRIVATE).getString("homeDiag", "Har inte sett hemskärmen än")!!
+    private fun diag(ctx: Context, s: String) {
+        val t = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date())
+        ctx.getSharedPreferences("glas", Context.MODE_PRIVATE).edit().putString("homeDiag", "Hemskärm $t: $s").apply()
+    }
+
     fun homeSeen(ctx: Context, first: android.graphics.Bitmap, b: android.graphics.Bitmap) {
-        val s1 = dominant(first) ?: return
-        val s2 = dominant(b) ?: return
+        val s1 = dominant(first) ?: return diag(ctx, "ingen tydlig bakgrund i bilden")
+        val s2 = dominant(b) ?: return diag(ctx, "ingen tydlig bakgrund i bilden")
         // both looks must show the same picture
         val h1 = Hct.fromInt(s1); val h2 = Hct.fromInt(s2)
         val dh = kotlin.math.abs(h1.hue - h2.hue).let { minOf(it, 360 - it) }
-        if (kotlin.math.abs(h1.tone - h2.tone) > 8 || (minOf(h1.chroma, h2.chroma) > 8 && dh > 20)) return
+        if (kotlin.math.abs(h1.tone - h2.tone) > 8 || (minOf(h1.chroma, h2.chroma) > 8 && dh > 20))
+            return diag(ctx, String.format("bilderna skilde sig (#%06X / #%06X)", s1 and 0xFFFFFF, s2 and 0xFFFFFF))
         val seed = s2
         // a black (or blown-out) frame is a capture that went wrong – never a wallpaper colour to follow
-        if (Hct.fromInt(seed).tone < 12 || Hct.fromInt(seed).tone > 97) return
+        if (Hct.fromInt(seed).tone < 12 || Hct.fromInt(seed).tone > 97) return diag(ctx, String.format("svart/vit bild ignorerad (#%06X)", seed and 0xFFFFFF))
+        diag(ctx, String.format("färg #%06X använd", seed and 0xFFFFFF))
         val sp = ctx.getSharedPreferences("glas", Context.MODE_PRIVATE)
         if (sp.getInt("homeSeed", 0) == seed) return
         sp.edit().putInt("homeSeed", seed).apply()
