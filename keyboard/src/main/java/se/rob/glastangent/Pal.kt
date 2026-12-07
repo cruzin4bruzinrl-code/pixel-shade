@@ -33,6 +33,7 @@ object Pal {
             val best = cand.firstOrNull { Hct.fromInt(it).chroma >= 5.0 } ?: cand.firstOrNull()
             lastCandidates = cand
             val sp = ctx.getSharedPreferences("glas", Context.MODE_PRIVATE)
+            if (!sp.getBoolean("homeSeed2", false)) sp.edit().putBoolean("homeSeed2", true).remove("homeSeed").apply()
             if (sp.contains("homeSeed")) {   // what the home screen really looks like beats what the wallpaper reports
                 status = "Från din hemskärm, som den ser ut nu"
                 return@run sp.getInt("homeSeed", 0)
@@ -65,7 +66,21 @@ object Pal {
 
     /** Seed colour from a picked image (Material quantizer + score, as Pixel's wallpaper picker does). */
     /** Called with a picture of the home screen: its biggest (non-grey) colour area is the seed. */
-    fun homeSeen(ctx: Context, b: android.graphics.Bitmap) {
+    fun homeSeen(ctx: Context, first: android.graphics.Bitmap, b: android.graphics.Bitmap) {
+        val s1 = dominant(first) ?: return
+        val s2 = dominant(b) ?: return
+        // both looks must show the same picture
+        val h1 = Hct.fromInt(s1); val h2 = Hct.fromInt(s2)
+        val dh = kotlin.math.abs(h1.hue - h2.hue).let { minOf(it, 360 - it) }
+        if (kotlin.math.abs(h1.tone - h2.tone) > 8 || (minOf(h1.chroma, h2.chroma) > 8 && dh > 20)) return
+        val seed = s2
+        val sp = ctx.getSharedPreferences("glas", Context.MODE_PRIVATE)
+        if (sp.getInt("homeSeed", 0) == seed) return
+        sp.edit().putInt("homeSeed", seed).apply()
+        android.os.Handler(android.os.Looper.getMainLooper()).post { refresh(ctx); onChange?.invoke() }
+    }
+
+    private fun dominant(b: android.graphics.Bitmap): Int? {
         val seed = try {
             val sc = 96f / maxOf(b.width, b.height)
             val sm = android.graphics.Bitmap.createScaledBitmap(b, maxOf(1, (b.width * sc).toInt()), maxOf(1, (b.height * sc).toInt()), true)
@@ -73,12 +88,12 @@ object Pal {
             val q = com.google.android.material.color.utilities.QuantizerCelebi.quantize(px, 32)
             // the largest area wins (the wallpaper), not the most colourful (an icon or a widget)
             val byArea = q.entries.sortedByDescending { it.value }
-            (byArea.firstOrNull { Hct.fromInt(it.key).chroma >= 5.0 && it.value > px.size * 0.12 } ?: byArea.firstOrNull())?.key
-        } catch (_: Throwable) { null } ?: return
-        val sp = ctx.getSharedPreferences("glas", Context.MODE_PRIVATE)
-        if (sp.getInt("homeSeed", 0) == seed) return
-        sp.edit().putInt("homeSeed", seed).apply()
-        android.os.Handler(android.os.Looper.getMainLooper()).post { refresh(ctx); onChange?.invoke() }
+            // the wallpaper must fill a good part of the screen; otherwise this was not the home screen
+            val top = byArea.firstOrNull() ?: return null
+            if (top.value < px.size * 0.25) return null
+            (byArea.firstOrNull { Hct.fromInt(it.key).chroma >= 5.0 && it.value > px.size * 0.2 } ?: top).key
+        } catch (_: Throwable) { null }
+        return seed
     }
     /** The keyboard listens to repaint when the home screen colour changes. */
     @Volatile var onChange: (() -> Unit)? = null

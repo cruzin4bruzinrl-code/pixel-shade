@@ -25,12 +25,22 @@ class BackdropService : AccessibilityService() {
         if (e?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = e.packageName?.toString() ?: return
         if (pkg != homePkg && !pkg.contains("launcher")) return
+        // the launcher also hosts Recents (app cards with other apps' colours): only the real home screen counts
+        val cls = e.className?.toString().orEmpty()
+        if (cls.contains("Recents", true) || cls.contains("Overview", true) || cls.contains("TaskView", true)) return
         val now = System.currentTimeMillis()
         if (now - lastHome < 15_000) return
         lastHome = now
-        android.os.Handler(mainLooper).postDelayed({
-            shot { b -> if (b != null) Thread { Pal.homeSeen(this, b) }.start() }
-        }, 700)   // let the launcher's opening animation settle
+        val h = android.os.Handler(mainLooper)
+        // two looks, a second apart: an animation or a passing app makes them disagree, and then we keep the old colour
+        h.postDelayed({
+            shot { a ->
+                if (a == null) return@shot
+                h.postDelayed({
+                    shot { b -> if (b != null) Thread { Pal.homeSeen(this, a, b) }.start() }
+                }, 1000)
+            }
+        }, 900)
     }
     override fun onInterrupt() {}
 
