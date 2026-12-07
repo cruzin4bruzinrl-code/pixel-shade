@@ -23,9 +23,10 @@ class BackdropService : AccessibilityService() {
     }
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         if (e?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        if (e.packageName?.toString() != homePkg) return
+        val pkg = e.packageName?.toString() ?: return
+        if (pkg != homePkg && !pkg.contains("launcher")) return
         val now = System.currentTimeMillis()
-        if (now - lastHome < 90_000) return
+        if (now - lastHome < 15_000) return
         lastHome = now
         android.os.Handler(mainLooper).postDelayed({
             shot { b -> if (b != null) Thread { Pal.homeSeen(this, b) }.start() }
