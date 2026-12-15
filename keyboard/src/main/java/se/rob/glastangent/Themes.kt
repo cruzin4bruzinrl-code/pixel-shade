@@ -3,81 +3,72 @@ package se.rob.glastangent
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
-
-/** Colours and material for the keyboard. glass: 0 solid, 1 frosted, 2 liquid. */
-class KbTheme(
-    val bg: Int, val key: Int, val mod: Int, val text: Int, val modText: Int,
-    val accent: Int, val accentText: Int, val pressed: Int, val popup: Int, val popupText: Int,
-    val hint: Int, val blurDp: Int, val glass: Int, val radiusDp: Float, val dark: Boolean,
-)
+import com.google.android.material.color.utilities.Hct
 
 fun Int.alpha(a: Int): Int = (this and 0x00FFFFFF) or (a.coerceIn(0, 255) shl 24)
 
+/**
+ * Geminiglas: the keyboard's one and only look, dark or light with the phone like the Gemini app itself.
+ * Dark: near-black glass, white icons, light that glows. Light: near-white glass, black icons, sky blue
+ * that washes in from below. Either way the light only shows when something happens.
+ */
+class KbTheme(
+    val bg: Int, val top: Int, val bottom: Int,     // the sheet, from top to bottom
+    val key: Int, val mod: Int, val field: Int,     // letters · other keys and buttons · the Gemini field in the strip
+    val text: Int, val modText: Int, val hint: Int,
+    val accent: Int, val accentText: Int,           // the one filled main button (Enter, Infoga …)
+    val sel: Int, val selText: Int,                 // a chosen tab or language: tonal, never a second main button
+    val lite: Int,                                  // thin marks: sliders, carets, pins
+    val pressed: Int, val popup: Int, val popupText: Int,
+    val lightHi: Int, val lightMid: Int, val lightLow: Int,   // the light under the glass: core, body, falloff
+    val radiusDp: Float,
+    val day: Float,                                 // 0 = dark, 1 = light (in between only while it blends over)
+)
+
 object Themes {
-    const val PIXEL = 0
-    const val LIGHT = 1
-    const val DARK = 2
-    const val BLACK = 3
-    const val FROSTED = 4
-    const val LIQUID = 5
-    val names = listOf("Pixel (dina färger)", "Ljust", "Mörkt", "Svart", "Frosted glass", "Liquid glass")
-    val hints = listOf(
-        "Material You som Gboard på Pixel 10",
-        "Klassiskt ljust Gboard",
-        "Klassiskt mörkt Gboard",
-        "Helsvart, sparar batteri på OLED",
-        "Riktig oskärpa bakom tangentbordet, mjölkiga tangenter",
-        "Lätt oskärpa, klara tangenter med ljusbrytning i kanten",
-    )
+    private val dark = night(0xFF2B55C4.toInt(), 0xFFA8C7FA.toInt(), 0xFFB4DCFF.toInt(), 0xFF4A8DF8.toInt(), 0xFF2350BE.toInt())
+    private val light = day(0xFFB8DDFF.toInt(), 0xFF0A1E38.toInt(), 0xFF0B57D0.toInt(), 0xFFCDE5FF.toInt(), 0xFF5AA7FF.toInt(), 0xFF9CD0FF.toInt(), 0xFFD3EAFF.toInt())
+    private var tintKey = ""
+    private var tinted: KbTheme? = null
 
-    private fun night(c: Context) =
-        (c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    private fun night(accent: Int, lite: Int, hi: Int, mid: Int, low: Int) = KbTheme(
+        bg = 0xFF131418.toInt(), top = 0xFF1E1F24.toInt(), bottom = 0xFF131418.toInt(),
+        key = 0xFF2D2E34.toInt().alpha(214), mod = 0xFF212227.toInt().alpha(226), field = 0xFF16171C.toInt(),
+        text = 0xFFF1F3F4.toInt(), modText = 0xFFE3E3E3.toInt(), hint = Color.WHITE.alpha(163),
+        accent = accent, accentText = Color.WHITE,
+        sel = 0xFF45474F.toInt(), selText = Color.WHITE, lite = lite,
+        pressed = Color.WHITE.alpha(34), popup = 0xFF2B2C32.toInt(), popupText = Color.WHITE,
+        lightHi = hi, lightMid = mid, lightLow = low, radiusDp = 13f, day = 0f)
 
-    /** Glass follows what is behind it: dark glass over dark apps, light glass (dark letters) over bright ones. */
-    @Volatile var glassNight: Boolean? = null
+    private fun day(accent: Int, accentText: Int, lite: Int, sel: Int, hi: Int, mid: Int, low: Int) = KbTheme(
+        bg = 0xFFE9EDF4.toInt(), top = 0xFFF6F7FA.toInt(), bottom = 0xFFE9EDF4.toInt(),
+        key = Color.WHITE.alpha(238), mod = 0xFFDDE3EC.toInt().alpha(236), field = Color.WHITE,
+        text = 0xFF1B1B1D.toInt(), modText = 0xFF1F1F21.toInt(), hint = Color.BLACK.alpha(150),
+        accent = accent, accentText = accentText, sel = sel, selText = accentText, lite = lite,
+        pressed = Color.BLACK.alpha(20), popup = Color.WHITE, popupText = 0xFF1B1B1D.toInt(),
+        lightHi = hi, lightMid = mid, lightLow = low, radiusDp = 13f, day = 1f)
 
-    fun get(c: Context, idx: Int = Prefs.theme(c), blurOk: Boolean = true): KbTheme {
-        fun s(id: Int) = Pal.color(c, id)
-        val n = if (idx == FROSTED || idx == LIQUID) glassNight ?: night(c) else night(c)
-        val a1_100 = s(android.R.color.system_accent1_100); val a1_200 = s(android.R.color.system_accent1_200)
-        val a1_600 = s(android.R.color.system_accent1_600); val a1_800 = s(android.R.color.system_accent1_800)
-        val a2_100 = s(android.R.color.system_accent2_100); val a2_700 = s(android.R.color.system_accent2_700)
-        val n1_10 = s(android.R.color.system_neutral1_10); val n1_50 = s(android.R.color.system_neutral1_50)
-        val n1_100 = s(android.R.color.system_neutral1_100); val n1_800 = s(android.R.color.system_neutral1_800)
-        val n1_900 = s(android.R.color.system_neutral1_900); val n2_700 = s(android.R.color.system_neutral2_700)
-        val n2_200 = s(android.R.color.system_neutral2_200); val n2_600 = s(android.R.color.system_neutral2_600)
-        val n1_700 = s(android.R.color.system_neutral1_700)
-        val t = when (idx) {
-            LIGHT -> KbTheme(0xFFE8EAED.toInt(), Color.WHITE, 0xFFD2D6DC.toInt(), 0xFF202124.toInt(), 0xFF202124.toInt(),
-                0xFF1A73E8.toInt(), Color.WHITE, 0x22000000, Color.WHITE, 0xFF202124.toInt(), 0xFF80868B.toInt(), 0, 0, 8f, false)
-            DARK -> KbTheme(0xFF202124.toInt(), 0xFF3C4043.toInt(), 0xFF5F6368.toInt(), 0xFFE8EAED.toInt(), 0xFFE8EAED.toInt(),
-                0xFF8AB4F8.toInt(), 0xFF202124.toInt(), 0x33FFFFFF, 0xFF5F6368.toInt(), Color.WHITE, 0xFF9AA0A6.toInt(), 0, 0, 8f, true)
-            BLACK -> KbTheme(Color.BLACK, 0xFF1C1C1E.toInt(), 0xFF2C2C2E.toInt(), Color.WHITE, Color.WHITE,
-                0xFF8AB4F8.toInt(), Color.BLACK, 0x33FFFFFF, 0xFF3A3A3C.toInt(), Color.WHITE, 0xFF8E8E93.toInt(), 0, 0, 8f, true)
-            FROSTED -> if (n) KbTheme(0xFF242428.toInt().alpha(178), Color.WHITE.alpha(30), Color.WHITE.alpha(16), Color.WHITE, Color.WHITE,
-                    a1_200.alpha(225), a1_800, Color.WHITE.alpha(45), 0xFF3A3A3C.toInt().alpha(240), Color.WHITE, Color.WHITE.alpha(140), 80, 1, 14f, true)
-                else KbTheme(0xFFF4F4F6.toInt().alpha(170), Color.WHITE.alpha(160), Color.WHITE.alpha(90), 0xFF1C1C1E.toInt(), 0xFF1C1C1E.toInt(),
-                    a1_600.alpha(225), Color.WHITE, Color.BLACK.alpha(22), Color.WHITE.alpha(245), 0xFF1C1C1E.toInt(), 0xFF1C1C1E.toInt().alpha(130), 80, 1, 14f, false)
-            LIQUID -> if (n) KbTheme(Color.BLACK.alpha(45), Color.WHITE.alpha(24), Color.WHITE.alpha(12), Color.WHITE, Color.WHITE,
-                    a1_200.alpha(190), a1_800, Color.WHITE.alpha(45), 0xFF2C2C2E.toInt().alpha(230), Color.WHITE, Color.WHITE.alpha(150), 8, 2, 14f, true)
-                else KbTheme(Color.WHITE.alpha(28), Color.WHITE.alpha(55), Color.WHITE.alpha(28), 0xFF111111.toInt(), 0xFF111111.toInt(),
-                    a1_600.alpha(200), Color.WHITE, Color.WHITE.alpha(80), Color.WHITE.alpha(235), 0xFF111111.toInt(), 0xFF111111.toInt().alpha(150), 8, 2, 14f, false)
-            else -> if (n) KbTheme(n1_900, n1_800, a2_700, n1_50, a2_100, a1_200, a1_800, 0x33FFFFFF, n1_700, n1_50, n2_200, 0, 0, 10f, true)
-                else KbTheme(n1_100, n1_10, a2_100, n1_900, n1_900, a1_600, Color.WHITE, 0x1F000000, n1_10, n1_900, n2_600, 0, 0, 10f, false)
-        }
-        if (t.glass > 0) {
-            // the keyboard paints its own aurora backdrop; the window tint only fills the nav-bar strip
-            val base = if (t.dark) Pal.color(c, android.R.color.system_neutral1_900) else Pal.color(c, android.R.color.system_neutral1_50)
-            val keyCol = if (idx == FROSTED) (if (n) Color.WHITE.alpha(52) else Color.WHITE.alpha(215)) else t.key
-            val modCol = if (idx == FROSTED) (if (n) Color.WHITE.alpha(28) else Color.WHITE.alpha(135)) else t.mod
-            return KbTheme(base.alpha(if (idx == FROSTED) 110 else 40), keyCol, modCol, t.text, t.modText, t.accent, t.accentText, t.pressed,
-                t.popup, t.popupText, t.hint, t.blurDp, t.glass, t.radiusDp, t.dark)
-        }
-        if (t.glass == 0 || blurOk) return t
-        // Blur off (battery saver etc.): thicken the tint so the keys stay readable.
-        val solid = if (t.dark) 0xFF1F1F22.toInt() else 0xFFECEEF2.toInt()
-        return KbTheme(solid.alpha(240), t.key, t.mod, t.text, t.modText, t.accent, t.accentText, t.pressed, t.popup, t.popupText,
-            t.hint, 0, t.glass, t.radiusDp, t.dark)
+    fun isDay(c: Context) = when (Prefs.appearance(c)) {
+        1 -> true
+        2 -> false
+        else -> (c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES
+    }
+
+    /** Gemini blue, or (a setting) the same glass with its light in the home screen wallpaper's colour. */
+    @android.annotation.SuppressLint("RestrictedApi")
+    fun get(c: Context): KbTheme {
+        val d = isDay(c); val plain = if (d) light else dark
+        if (!Prefs.lightFromWall(c)) return plain
+        val seed = Pal.shown ?: return plain
+        val key = "$seed$d"
+        tinted?.let { if (tintKey == key) return it }
+        return try {
+            val h = Hct.fromInt(seed)
+            val grey = h.chroma < 6
+            fun tone(chroma: Double, t: Double) = Hct.from(h.hue, if (grey) 4.0 else chroma, t).toInt()
+            (if (d) day(tone(34.0, 86.0), tone(20.0, 12.0), tone(48.0, 40.0), tone(24.0, 90.0), tone(52.0, 68.0), tone(38.0, 82.0), tone(20.0, 92.0))
+                else night(tone(52.0, 40.0), tone(34.0, 80.0), tone(30.0, 91.0), tone(60.0, 62.0), tone(56.0, 36.0))).also { tinted = it; tintKey = key }
+        } catch (_: Throwable) { plain }
     }
 }
 
@@ -86,9 +77,11 @@ fun lerpColor(a: Int, b: Int, f: Float): Int {
     return ch(24) or ch(16) or ch(8) or ch(0)
 }
 
-/** Colour crossfade between two themes (theme switches never jump). */
+/** Dark to light, or one light colour to another: everything blends over, nothing jumps. */
 fun KbTheme.lerp(o: KbTheme, f: Float): KbTheme = if (f >= 1f) o else KbTheme(
-    lerpColor(bg, o.bg, f), lerpColor(key, o.key, f), lerpColor(mod, o.mod, f), lerpColor(text, o.text, f),
-    lerpColor(modText, o.modText, f), lerpColor(accent, o.accent, f), lerpColor(accentText, o.accentText, f),
-    lerpColor(pressed, o.pressed, f), lerpColor(popup, o.popup, f), lerpColor(popupText, o.popupText, f),
-    lerpColor(hint, o.hint, f), o.blurDp, if (f < 0.5f) glass else o.glass, radiusDp + (o.radiusDp - radiusDp) * f, o.dark)
+    lerpColor(bg, o.bg, f), lerpColor(top, o.top, f), lerpColor(bottom, o.bottom, f), lerpColor(key, o.key, f),
+    lerpColor(mod, o.mod, f), lerpColor(field, o.field, f), lerpColor(text, o.text, f), lerpColor(modText, o.modText, f),
+    lerpColor(hint, o.hint, f), lerpColor(accent, o.accent, f), lerpColor(accentText, o.accentText, f), lerpColor(sel, o.sel, f),
+    lerpColor(selText, o.selText, f), lerpColor(lite, o.lite, f), lerpColor(pressed, o.pressed, f), lerpColor(popup, o.popup, f),
+    lerpColor(popupText, o.popupText, f), lerpColor(lightHi, o.lightHi, f), lerpColor(lightMid, o.lightMid, f), lerpColor(lightLow, o.lightLow, f),
+    o.radiusDp, day + (o.day - day) * f)

@@ -15,10 +15,8 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
-import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import java.util.function.Consumer
 
 class GlassIME : InputMethodService(), KeyboardView.Listener {
 
@@ -30,8 +28,6 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
     private var autoCap = false
     private var autoSpace = false
     private var lastSpace = 0L
-    private val wm by lazy { getSystemService(WindowManager::class.java) }
-    private val blurListener = Consumer<Boolean> { applyTheme() }
 
     override fun onCreate() {
         // Translucent window theme: without windowIsTranslucent Android silently ignores the background blur.
@@ -47,12 +43,10 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
             android.app.WallpaperManager.getInstance(this).addOnColorsChangedListener({ colors, which -> if ((which and android.app.WallpaperManager.FLAG_SYSTEM) != 0) { Pal.refresh(this, colors); applyTheme() } },
                 android.os.Handler(mainLooper))
         } catch (_: Exception) { }
-        try { wm.addCrossWindowBlurEnabledListener(mainExecutor, blurListener) } catch (_: Exception) { }
     }
 
     override fun onDestroy() {
         try { getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(clipListener) } catch (_: Exception) { }
-        try { wm.removeCrossWindowBlurEnabledListener(blurListener) } catch (_: Exception) { }
         dict.save()
         super.onDestroy()
     }
@@ -71,43 +65,25 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         return v
     }
 
-    private fun blurOk() = try { wm.isCrossWindowBlurEnabled } catch (_: Exception) { false }
-
     private val winBg = android.graphics.drawable.GradientDrawable().apply { setColor(Color.TRANSPARENT) }
-    private val android.graphics.drawable.GradientDrawable.colorInt get() = color?.defaultColor ?: Color.TRANSPARENT
-    private var bgAnim: android.animation.ValueAnimator? = null
 
-    /** Window-level setup: translucent IME window, tint behind keys and nav bar, real background blur. */
+    /** Window-level setup. The view paints the whole glass sheet itself; the window only backs up the area below the rounded top. */
     private fun applyTheme() {
-        val t = Themes.get(this, Prefs.theme(this), blurOk())
+        val t = Themes.get(this)
         kv?.theme = t
         kv?.showPopups = Prefs.popup(this)
         kv?.showGemini = Prefs.geminiButton(this)
+        kv?.light?.strength = Prefs.light(this)
         val w = window?.window ?: return
         w.setFormat(PixelFormat.TRANSLUCENT)
-        val rr = if (t.glass > 0) 26f * resources.displayMetrics.density else 0f
+        val rr = 28f * resources.displayMetrics.density
         winBg.cornerRadii = floatArrayOf(rr, rr, rr, rr, 0f, 0f, 0f, 0f)
-        if (w.decorView.background !== winBg) { winBg.setColor(t.bg); w.setBackgroundDrawable(winBg) }
-        // tint crossfades with the keys when the theme changes
-        val from = winBg.colorInt
-        if (from != t.bg) {
-            bgAnim?.cancel()
-            bgAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 280
-                addUpdateListener { winBg.setColor(lerpColor(from, t.bg, it.animatedValue as Float)) }
-                start()
-            }
-        }
+        winBg.setColor(if ((kv?.sizeSlack() ?: 0) > 0) Color.TRANSPARENT else t.bg)
+        if (w.decorView.background !== winBg) w.setBackgroundDrawable(winBg)
         w.navigationBarColor = Color.TRANSPARENT
         w.isNavigationBarContrastEnforced = false
-        val r = if (t.blurDp > 0 && blurOk()) (t.blurDp * resources.displayMetrics.density).toInt() else 0
-        try { w.setBackgroundBlurRadius(r) } catch (_: Exception) { }
-        // Light glass over light apps: dark navigation handle; dark themes: light handle.
-        try {
-            w.insetsController?.setSystemBarsAppearance(
-                if (t.dark) 0 else android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
-        } catch (_: Exception) { }
+        try { w.insetsController?.setSystemBarsAppearance(if (t.day > 0.5f) android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else 0,
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS) } catch (_: Exception) { }
     }
 
     override fun onStartInputView(ei: EditorInfo, restarting: Boolean) {
@@ -162,41 +138,10 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
                 sp1.edit().putInt("tipIdx", ti + 1).apply()
                 v.tip = tips[ti]; v.postDelayed({ if (kv?.tip == tips[ti]) kv?.tip = null }, 7000)
             }
-            // glass: stay invisible until the screen behind has been captured, then rise in once (no double entry)
-            if (glassCapture()) { v.alpha = 0f; winBg.setColor(Color.TRANSPARENT) } else v.playEnter()
+            v.playEnter()
             offerRecent()
         }
         updateShift(); updateSuggestions()
-    }
-
-    /**
-     * Glass needs to know what is really behind the keyboard: when it appears, it turns invisible for a
-     * moment, the backdrop service takes one screenshot, then the keys rise in over the blurred copy.
-     */
-    private fun glassCapture() = Themes.get(this, Prefs.theme(this), blurOk()).glass > 0 && Backdrop.available()
-
-    private fun captureBehind() {
-        val v = kv ?: return
-        if (!glassCapture()) { if (v.alpha < 1f) { v.alpha = 1f; v.playEnter() }; return }
-        Backdrop.clear = null; Backdrop.frost = null
-        bgAnim?.cancel()
-        v.animate().cancel()
-        v.alpha = 0f; winBg.setColor(Color.TRANSPARENT)
-        var done = false
-        val restore = {
-            if (!done) {
-                done = true
-                val b = Backdrop.brightness
-                if (b >= 0f) Themes.glassNight = b < 0.55f
-                val th = Themes.get(this, Prefs.theme(this), blurOk())
-                v.snapTheme = true; applyTheme(); v.snapTheme = false
-                bgAnim?.cancel(); winBg.setColor(th.bg)
-                v.animate().alpha(1f).setDuration(180).start()
-                v.playEnter()
-            }
-        }
-        v.postDelayed({ Backdrop.capture { restore() } }, 60)
-        v.postDelayed({ restore() }, 800)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -349,6 +294,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         ic.commitText(shown, 1)
         ic.endBatchEdit()
         undoFix = w to shown
+        if (!shown.equals(w, true)) kv?.fixed()
         return true
     }
 
@@ -433,8 +379,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     // ---- size handle: the window is tall while dragging, but apps keep seeing the old keyboard top ----
     override fun onSizeDrag(active: Boolean) {
-        bgAnim?.cancel()
-        winBg.setColor(if (active) Color.TRANSPARENT else Themes.get(this, Prefs.theme(this), blurOk()).bg)
+        winBg.setColor(if (active) Color.TRANSPARENT else Themes.get(this).bg)
     }
 
     override fun onComputeInsets(outInsets: InputMethodService.Insets) {
@@ -560,10 +505,11 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
         return true
     }
 
-    override fun onCycleTheme() {
-        Prefs.setTheme(this, (Prefs.theme(this) + 1) % Themes.names.size)
-        applyTheme()
-        android.widget.Toast.makeText(this, Themes.names[Prefs.theme(this)], android.widget.Toast.LENGTH_SHORT).show()
+    override fun onCycleLight() {
+        val wall = !Prefs.lightFromWall(this)
+        Prefs.setLightFromWall(this, wall); Pal.refresh(this); applyTheme()
+        kv?.light?.flare(1f, 1600); kv?.invalidate()
+        android.widget.Toast.makeText(this, if (wall) "Ljus från din hemskärm" else "Geminiblått ljus", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     override fun onHide() = requestHideSelf(0)
@@ -610,9 +556,7 @@ class GlassIME : InputMethodService(), KeyboardView.Listener {
 
     override fun onWindowShown() {
         super.onWindowShown()
-        // the blur only sticks once the window really exists: apply again now and right after
         applyTheme()
-        captureBehind()
         watchShots(true)
     }
 

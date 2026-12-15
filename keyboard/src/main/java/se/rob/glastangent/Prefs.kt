@@ -7,8 +7,15 @@ object Prefs {
     private fun b(c: Context, k: String, d: Boolean) = sp(c).getBoolean(k, d)
     private fun setB(c: Context, k: String, v: Boolean) = sp(c).edit().putBoolean(k, v).apply()
 
-    fun theme(c: Context) = sp(c).getInt("theme", Themes.PIXEL)
-    fun setTheme(c: Context, v: Int) = sp(c).edit().putInt("theme", v).apply()
+    /** How brightly the keys light up under your fingers: 0 = not at all, 1 = full. */
+    fun light(c: Context) = sp(c).getFloat("light", 0.85f)
+    fun setLight(c: Context, v: Float) = sp(c).edit().putFloat("light", v).apply()
+    /** 0 = like the phone, 1 = always light, 2 = always dark. */
+    fun appearance(c: Context) = sp(c).getInt("appearance", 0)
+    fun setAppearance(c: Context, v: Int) = sp(c).edit().putInt("appearance", v).apply()
+    /** The light's colour: Gemini blue, or the home screen wallpaper's colour. */
+    fun lightFromWall(c: Context) = b(c, "lightFromWall", false)
+    fun setLightFromWall(c: Context, v: Boolean) = setB(c, "lightFromWall", v)
     fun numberRow(c: Context) = b(c, "numberRow", false)
     fun setNumberRow(c: Context, v: Boolean) = setB(c, "numberRow", v)
     fun suggest(c: Context) = b(c, "suggest", true)

@@ -23,7 +23,7 @@ import kotlin.math.pow
  * The whole keyboard in one view: suggestion strip / toolbar, keys, key preview, accent popup,
  * emoji page and the Gemini panel. Everything is drawn here and animated per frame, so nothing
  * jumps: presses fade in and out, layouts crossfade, the keyboard rises in row by row, themes blend,
- * and the split keyboard follows your thumbs.
+ * and light moves beneath the glass wherever you touch it (see Light).
  */
 @SuppressLint("ViewConstructor")
 class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
@@ -39,7 +39,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         fun onPaste()
         fun onSettings()
         fun onSettings(askShots: Boolean) { onSettings() }
-        fun onCycleTheme()
+        fun onCycleLight() {}
         fun onHide()
         fun onPickIme()
         fun onModeChanged()
@@ -114,8 +114,6 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private var recentAt = 0L
     var recent: Recent? = null
         set(v) { if (field !== v) { field = v; recentAt = now(); stripAt = now(); invalidate() } }
-    /** The IME draws the tint on its window (so it also covers the nav bar); the settings preview draws it here. */
-    var drawBg = false
 
     internal val d = resources.displayMetrics.density
     internal fun dp(v: Float) = v * d
@@ -135,13 +133,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private val emojiPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val tmp = RectF()
     private val tmp2 = RectF()
-    private val grain: Paint by lazy {
-        val n = 96
-        val px = IntArray(n * n)
-        val rnd = java.util.Random(7)
-        for (i in px.indices) { val v = rnd.nextInt(256); px[i] = Color.argb(rnd.nextInt(40), v, v, v) }
-        Paint().apply { shader = BitmapShader(Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT) }
-    }
+    internal val light = Light(resources.displayMetrics.density)
 
     // ---- geometry ----------------------------------------------------------------------------
     internal class KR(val key: Key, val r: RectF, val row: Int) { var ang = 0f; var depth = 0f }
@@ -149,17 +141,17 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private var oldKeys: List<KR> = emptyList()
     private var modeAt = 0L
     private var layout: Layout = Layouts.letters(false, false, false, Ic.RETURN)
-    internal val stripH get() = dp(46f)
+    internal val stripH get() = dp(52f)
     // size: one value drives both key height and the space between keys, so the whole board breathes together
     private var sizeLive = -1f
     private fun kbSize() = if (sizeLive >= 0f) sizeLive else Prefs.kbSize(context).also { sizeLive = it }
     internal val rowH get() = dp(46f + 22f * kbSize())
     internal val side get() = dp(4f)
     private val gapScale get() = 0.55f + 0.95f * kbSize()
-    private val gapX get() = dp(3f) * gapScale
+    private val gapX get() = dp(2.5f) * gapScale
     private val gapY get() = dp(4.5f) * gapScale
     fun reloadSize() {
-        sizeLive = -1f
+        sizeLive = -1f; light.strength = Prefs.light(context)
         if (!dropDrag && !dropSim) { dropP = Prefs.dropLevel(context); dropTarget = dropP; dropStartH = dropP }
         requestLayout(); relayout()
     }
@@ -209,7 +201,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val k = if (dropDrag) 1f else 1f - ease(prog(sizeAt, 300))
         if (k > 0f && !sizeDrag && k < 1f) animating = true
         val w = dp(36f) + dp(24f) * k; val hh = dp(4f) + dp(1.5f) * k
-        fill.color = (if (k > 0.01f) lerpColor(t.hint.alpha(110), t.accent, k) else t.hint.alpha(110))
+        fill.color = (if (k > 0.01f) lerpColor(t.hint.alpha(110), t.lite, k) else t.hint.alpha(110))
         c.drawRoundRect(width / 2f - w / 2, dp(5f), width / 2f + w / 2, dp(5f) + hh, hh / 2, hh / 2, fill)
         if (sizeDrag) {
             text.typeface = gsfMed; text.textSize = dp(12f); text.color = t.hint
@@ -457,7 +449,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private var enterAt = 0L
     private var exitAt = 0L
     fun playEnter() {
-        enterAt = now(); exitAt = 0L; invalidate()
+        enterAt = now(); exitAt = 0L; light.flare(0.8f, 1150); invalidate()
         for (ms in longArrayOf(60, 160, 320, 520, 760)) postDelayed({ invalidate() }, ms)
     }
 
@@ -467,12 +459,12 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     fun resetTransient() {
         removeCallbacks(longPress); removeCallbacks(repeat)
         exitAt = 0L; popup = null; ptrs.clear(); primary = -1; splitting = false
-        oldKeys = emptyList(); presses.clear(); previewKR = null; pressedSlot = null; pressedEmoji = null
+        oldKeys = emptyList(); presses.clear(); light.reset(); previewKR = null; pressedSlot = null; pressedEmoji = null
         themeFrom = null
         if (width > 0) relayout() else post { relayout() }
         invalidate()
     }
-    fun playExit(then: () -> Unit) { if (exitAt != 0L) return; exitAt = now(); invalidate(); postDelayed({ then(); exitAt = 0L }, 200) }
+    fun playExit(then: () -> Unit) { if (exitAt != 0L) return; exitAt = now(); light.releaseAll(); invalidate(); postDelayed({ then(); exitAt = 0L }, 200) }
     val busyExit get() = exitAt != 0L
     fun isPanelOpen() = panelMode()
 
@@ -581,8 +573,12 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         return if (p.down) p.from + (1f - p.from) * ease(prog(p.t0, 60))
         else p.from * (1f - ease(prog(p.t0, 200)))
     }
-    private fun pressDown(kr: KR) { presses[kr] = Press(true, now(), pressLevel(kr)); invalidate() }
-    private fun pressUp(kr: KR) { presses[kr]?.let { val f = pressLevel(kr); it.down = false; it.t0 = now(); it.from = f }; invalidate() }
+    private fun pressDown(kr: KR) {
+        val wide = kr.key.t == T.SPACE || kr.key.t == T.ENTER
+        light.touch(kr, kr.r.centerX(), kr.r.centerY() + cardH(), dp(if (wide) 92f else 64f))
+        presses[kr] = Press(true, now(), pressLevel(kr)); invalidate()
+    }
+    private fun pressUp(kr: KR) { light.release(kr); presses[kr]?.let { val f = pressLevel(kr); it.down = false; it.t0 = now(); it.from = f }; invalidate() }
 
     private fun shiftLevel(): Float {
         val target = if (shift > 0) 1f else 0f
@@ -598,51 +594,20 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     // ---- drawing -----------------------------------------------------------------------------
     private lateinit var t: KbTheme
-    private var auroraCols = IntArray(4)
-    private var auroraKey = ""
-    private val auroraT0 = now()
-    /** The aurora drifts very slowly; it only advances when the keyboard is redrawn anyway. */
-    private fun auroraTime() = ((now() - auroraT0) / 1000f) * 0.25f
-    // ---- the real screen behind the keyboard (via the optional backdrop service) ----
-    private var bdFrost: Bitmap? = null
-    private var bdVersion = -1
-    private var bdLocX = Int.MIN_VALUE
-    private var bdLocY = Int.MIN_VALUE
-    private val bdPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.35f) })   // frost lifts colours a bit, like One UI
-    }
-    private val loc = IntArray(2)
-
-    private fun drawBackdrop(c: Canvas) {
-        val clear = Backdrop.clear; val frost = Backdrop.frost
-        if (clear == null || frost == null) { bdFrost = null; GlassFx.backdrop = null; return }
-        getLocationOnScreen(loc)
-        val big = if (t.glass == 1) frost else clear
-        val sx = big.width / Backdrop.screenW.toFloat(); val sy = big.height / Backdrop.screenH.toFloat()
-        val src = Rect((loc[0] * sx).toInt(), (loc[1] * sy).toInt(), ((loc[0] + width) * sx).toInt(), ((loc[1] + height) * sy).toInt())
-        c.drawBitmap(big, src, RectF(0f, 0f, width.toFloat(), height.toFloat()), bdPaint)
-        bdFrost = frost
-        if (bdVersion != Backdrop.version || bdLocX != loc[0] || bdLocY != loc[1] || GlassFx.backdrop == null) {
-            bdLocX = loc[0]; bdLocY = loc[1]
-            // liquid keys refract the lightly blurred screen: map view coordinates to the bitmap
-            val csx = clear.width / Backdrop.screenW.toFloat(); val csy = clear.height / Backdrop.screenH.toFloat()
-            val sh = BitmapShader(clear, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            sh.setLocalMatrix(Matrix().apply { setScale(1f / csx, 1f / csy); postTranslate(-loc[0].toFloat(), -loc[1].toFloat()) })
-            GlassFx.backdrop = sh
-            bdVersion = Backdrop.version
+    /** What Gemini's light from below is for right now: it stays on only while something is going on. */
+    private fun aimLight() {
+        val reading = transItems?.isEmpty() == true && transNote == null
+        val fetching = liveLang != null && liveIsNote && livePreview.startsWith("Hämtar")
+        light.working = (mode == Mode.GEMINI && gem.busy) || reading || fetching
+        light.target = when {
+            light.working -> 1f
+            composeText != null -> 0.6f
+            mode == Mode.GEMINI -> 0.34f
+            liveLang != null -> 0.4f
+            else -> 0f
         }
     }
-
-    private fun updateAurora() {
-        val key = "${t.dark}${Pal.shown}${Prefs.colorSource(context)}"
-        if (key == auroraKey) return
-        auroraKey = key
-        fun col(id: Int) = Pal.color(context, id)
-        auroraCols = if (t.dark) intArrayOf(col(android.R.color.system_accent1_600), col(android.R.color.system_accent3_600),
-                col(android.R.color.system_accent2_700), col(android.R.color.system_neutral1_900))
-            else intArrayOf(col(android.R.color.system_accent1_200), col(android.R.color.system_accent3_200),
-                col(android.R.color.system_accent2_100), col(android.R.color.system_neutral1_50))
-    }
+    internal fun edge(c: Canvas, r: RectF, rad: Float, a: Float = 1f) = light.edge(c, r, rad, a)
 
     override fun onDraw(c: Canvas) {
         try { drawAll(c) } catch (e: Throwable) {
@@ -651,8 +616,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         }
     }
 
-    /** Glass themes: the sheet gets rounded top corners and a soft light edge instead of a hard line. */
-    internal fun topRadius() = if (t.glass > 0) dp(26f) else 0f
+    internal fun topRadius() = dp(28f)
     private val topPath = Path()
 
     private fun drawAll(c: Canvas) {
@@ -667,31 +631,20 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val off = height - contentH()
         val offSave = c.save()
         if (off != 0f) c.translate(0f, off)
-        val rTop = if (dragWinH > 0) dp(26f) else topRadius()
-        var topClip = -1
-        if (rTop > 0f) {
-            topPath.reset()
-            topPath.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat() - off + rTop), floatArrayOf(rTop, rTop, rTop, rTop, 0f, 0f, 0f, 0f), Path.Direction.CW)
-            topClip = c.save(); c.clipPath(topPath)
-        }
-        if (dragWinH > 0 && !drawBg) c.drawColor(t.bg)
-        if (drawBg) c.drawColor(t.bg)
-        if (t.glass > 0) drawBackdrop(c)
-        if (t.glass > 0) {
-            updateAurora()
-            val hasBd = bdFrost != null
-            if (!GlassFx.drawAurora(c, width.toFloat(), height.toFloat(), auroraTime(), auroraCols,
-                    if (hasBd) (if (t.glass == 1) 0.16f else 0.06f) else if (t.glass == 1) 0.42f else 0.22f)) {
-                fill.color = auroraCols[3]; c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
-                GlassFx.error?.let { Crash.log(context, "shader", it) }
-            }
-            if (t.glass == 1) {   // frost: milky veil + grain over the colours
-                fill.color = if (t.dark) Color.BLACK.alpha(55) else Color.WHITE.alpha(85)
-                c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
-                c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), grain)
-            }
-        }
-        if (t.glass == 2) liquidSheet(c)
+        val rTop = topRadius()
+        topPath.rewind()
+        topPath.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat() - off + rTop), floatArrayOf(rTop, rTop, rTop, rTop, 0f, 0f, 0f, 0f), Path.Direction.CW)
+        val topClip = c.save(); c.clipPath(topPath)
+        aimLight()
+        val tl0 = trackLevel()
+        light.lamp(puckX, puckY + cardH(), tl0)
+        if (light.step()) animating = true
+        val sheetH = height - off
+        light.drawSheet(c, t, width.toFloat(), sheetH)
+        light.prepareRim(t, width.toFloat(), sheetH, 0f)
+        light.edge(c, topPath, 1f)
+        Light.error?.let { Crash.log(context, "shader", it); Light.error = null }
+        light.prepareRim(t, width.toFloat(), sheetH, cardH())
 
         // magnet eases toward its target
         val mt = magTarget()
@@ -705,7 +658,6 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             // the grip and card always sit at the very top of the window, right above the (possibly shrunken) board
             c.save()
             withAlpha(c, 1f - exitP) {
-                drawGrip(c)
                 if (ch > gripH) { c.save(); c.translate(0f, gripH); drawTransCard(c, ch - gripH); c.restore() }
             }
             c.restore()
@@ -759,16 +711,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         }
         c.restore()
         if (dropped) drawDropHandle(c)
-        if (topClip >= 0) {
-            // soft light rim along the rounded top edge
-            stroke.strokeWidth = dp(1.2f)
-            stroke.shader = LinearGradient(0f, 0f, width.toFloat(), 0f,
-                intArrayOf(Color.WHITE.alpha(30), Color.WHITE.alpha(if (t.dark) 120 else 200), Color.WHITE.alpha(30)), null, Shader.TileMode.CLAMP)
-            val inset = dp(0.6f)
-            c.drawPath(Path().apply { addRoundRect(RectF(inset, inset, width - inset, height + rTop), floatArrayOf(rTop, rTop, rTop, rTop, 0f, 0f, 0f, 0f), Path.Direction.CW) }, stroke)
-            stroke.shader = null
-            c.restoreToCount(topClip)
-        }
+        light.drawBits(c)
+        c.restoreToCount(topClip)
         c.restoreToCount(offSave)
         if (presses.values.any { !(it.down && prog(it.t0, 60) >= 1f) && !(!it.down && prog(it.t0, 200) >= 1f) }) animating = true
         presses.entries.removeAll { !it.value.down && prog(it.value.t0, 200) >= 1f }
@@ -809,122 +753,57 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     private fun Int.mul(a: Float): Int = alpha(((this ushr 24) * a).toInt())
 
-    /** Liquid glass: a faint light band along the top edge of the whole sheet, like the lip of a lens. */
-    private fun liquidSheet(c: Canvas) {
-        // the sheet sits a touch deeper than the keys, so the lenses lift off it
-        if (bdFrost != null) { fill.color = Color.BLACK.alpha(if (t.dark) 60 else 14); c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill) }
-        fill.shader = LinearGradient(0f, 0f, 0f, dp(24f), Color.WHITE.alpha(if (t.dark) 40 else 90), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, width.toFloat(), dp(24f), fill)
-        fill.shader = null
-        stroke.shader = LinearGradient(0f, 0f, width.toFloat(), 0f,
-            intArrayOf(Color.WHITE.alpha(40), Color.WHITE.alpha(200), Color.WHITE.alpha(60), Color.WHITE.alpha(170), Color.WHITE.alpha(40)),
-            null, Shader.TileMode.CLAMP)
-        stroke.strokeWidth = dp(1f)
-        c.drawLine(0f, dp(0.5f), width.toFloat(), dp(0.5f), stroke)
-        stroke.shader = null
-    }
-
     private fun keyFill(k: Key): Int = when (k.t) {
         T.CHAR -> if (mode == Mode.EMOJI) t.mod else t.key
         T.SPACE -> t.key
-        T.ENTER -> t.accent
-        T.SHIFT -> lerpColor(t.mod, if (t.glass == 0) lerpColor(t.mod, t.accent, 0.35f) else t.accent.alpha(150), shiftLevel())
+        T.ENTER -> if (composeText != null) t.mod else t.accent   // while you write to Gemini its send button is the main one
+        T.SHIFT -> lerpColor(t.mod, t.modText, shiftLevel())
         else -> t.mod
     }
 
+    /** Letters are soft squares; everything else is a full pill. A pressed letter rounds off under your finger. */
+    private fun keyRadius(k: Key, r: RectF, press: Float): Float {
+        val full = min(r.height(), r.width()) / 2
+        if (k.t != T.CHAR || mode == Mode.NUM || mode == Mode.PHONE) return full
+        val base = min(dp(t.radiusDp), full)
+        return base + (full - base) * press.coerceIn(0f, 1f)
+    }
+
     private fun drawKey(c: Canvas, kr: KR, press: Float, alpha0: Float, dy: Float) {
-        val alpha = if (t.glass == 2) alpha0 else alpha0 * (1f - kr.depth * 0.75f)
+        val alpha = alpha0.coerceIn(0f, 1f) * (1f - kr.depth * 0.75f)
         if (alpha <= 0.01f) return
         val k = kr.key
         if (k.t == T.CHAR && k.label == " ") return
         val r = tmp.apply { set(kr.r); inset(gapX, gapY); offset(0f, dy) }
         c.save()
         if (kr.ang != 0f) c.rotate(kr.ang, r.centerX(), r.centerY())
-        val s = if (t.glass == 2) 1f + 0.07f * press else 1f - 0.03f * press
-        if (s != 1f) c.scale(s, s, r.centerX(), r.centerY())
-        val rad = min(dp(t.radiusDp), r.height() / 2)
-        if (kr.depth > 0f) c.translate(0f, 0f)
-        if (t.glass == 2 && k.t != T.ENTER && GlassFx.error == null) {
-            fill.color = Color.BLACK.alpha(if (t.dark) 70 else 34).mul(alpha)
-            c.drawRoundRect(r.left + dp(0.5f), r.top + dp(2f), r.right - dp(0.5f), r.bottom + dp(2.5f), rad, rad, fill)
-            if (!GlassFx.drawLiquidKey(c, r, rad, press, t.dark, width.toFloat(), height.toFloat(), auroraTime(), auroraCols,
-                alpha * (1f - kr.depth * 0.6f))) { fill.color = keyFill(k).mul(alpha); c.drawRoundRect(r, rad, rad, fill) }
-            // crisp outline so every key reads clearly even on bright backgrounds
-            stroke.shader = null; stroke.strokeWidth = dp(1f)
-            stroke.color = (if (t.dark) Color.WHITE.alpha(70) else Color.BLACK.alpha(34)).mul(alpha)
-            c.drawRoundRect(RectF(r).apply { inset(dp(0.5f), dp(0.5f)) }, rad, rad, stroke)
-            if (k.t == T.SHIFT && shiftLevel() > 0f) { fill.color = t.accent.alpha((90 * shiftLevel()).toInt()); c.drawRoundRect(r, rad, rad, fill) }
-            drawLabel(c, k, r, alpha * (1f - kr.depth * 0.8f) * labelFade)
-            c.restore()
-            return
-        }
-        if (t.glass == 2) {
-            fill.color = Color.BLACK.alpha(if (t.dark) 40 else 18).mul(alpha)
-            c.drawRoundRect(r.left, r.top + dp(1.5f), r.right, r.bottom + dp(1.5f), rad, rad, fill)
-        }
-        if (kr.depth > 0f) { fill.color = Color.BLACK.alpha((140 * kr.depth).toInt()); }
-        if (t.glass == 1) {   // frost: lifted keys with a soft shadow so they stand out on any background
-            fill.color = Color.BLACK.alpha(if (t.dark) 45 else 24).mul(alpha)
-            c.drawRoundRect(r.left, r.top + dp(1.5f), r.right, r.bottom + dp(1.5f), rad, rad, fill)
+        val s = 1f - 0.035f * press
+        if (press > 0.001f) c.scale(s, s, r.centerX(), r.centerY())
+        val rad = keyRadius(k, r, press)
+        if (t.day > 0.01f) {   // white keys on near-white glass: a soft shadow lifts them
+            fill.color = 0xFF2A3A55.toInt().alpha((30 * t.day * alpha * (1f - press)).toInt())
+            c.drawRoundRect(r.left, r.top + dp(1.2f), r.right, r.bottom + dp(1.2f), rad, rad, fill)
         }
         fill.color = keyFill(k).mul(alpha)
         c.drawRoundRect(r, rad, rad, fill)
-        if (t.glass == 1) {
-            stroke.shader = null; stroke.strokeWidth = dp(1f)
-            stroke.color = (if (t.dark) Color.WHITE.alpha(55) else Color.BLACK.alpha(20)).mul(alpha)
-            c.drawRoundRect(RectF(r).apply { inset(dp(0.5f), dp(0.5f)) }, rad, rad, stroke)
-        }
-        if (press > 0f) {
-            fill.color = (if (t.glass == 2) Color.WHITE.alpha(if (t.dark) 34 else 70) else t.pressed).mul(press * alpha)
+        if (press > 0.01f) {   // lit from below, like a lamp under the glass
+            val g = press * alpha * (0.35f + 0.65f * light.strength)
+            fill.color = Color.WHITE
+            fill.shader = LinearGradient(0f, r.bottom, 0f, r.top, intArrayOf(t.lightHi.alpha((190 * g).toInt()), t.lightMid.alpha((135 * g).toInt()), t.lightLow.alpha((60 * g).toInt())),
+                floatArrayOf(0f, 0.38f, 1f), Shader.TileMode.CLAMP)
             c.drawRoundRect(r, rad, rad, fill)
+            fill.shader = null
         }
-        when (t.glass) {
-            1 -> { // One UI frost: soft top highlight, no hard outline
-                stroke.strokeWidth = dp(1f)
-                stroke.shader = LinearGradient(0f, r.top, 0f, r.top + r.height() * 0.5f, Color.WHITE.alpha(if (t.dark) 50 else 150).mul(alpha),
-                    Color.TRANSPARENT, Shader.TileMode.CLAMP)
-                tmp2.set(r); tmp2.inset(dp(0.5f), dp(0.5f))
-                c.drawRoundRect(tmp2, rad, rad, stroke)
-                stroke.shader = null
-            }
-            2 -> liquidRim(c, r, rad, k.t == T.ENTER, alpha)
-        }
+        light.edge(c, r, rad, alpha)
         drawLabel(c, k, r, alpha * labelFade)
         c.restore()
-    }
-
-    /** Specular rim + inner sheen + a faint prism line: light bending through the edge of the key. */
-    internal fun liquidRim(c: Canvas, r: RectF, rad: Float, accent: Boolean, a: Float = 1f) {
-        val dk = t.dark
-        fill.shader = LinearGradient(0f, r.top, 0f, r.top + r.height() * 0.6f,
-            Color.WHITE.alpha(if (accent) 50 else if (dk) 45 else 90).mul(a), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-        tmp2.set(r); tmp2.inset(dp(1f), dp(1f))
-        c.drawRoundRect(tmp2, rad, rad, fill)
-        fill.shader = null
-        stroke.strokeWidth = dp(1.4f)
-        stroke.shader = LinearGradient(r.left, r.top, r.right, r.bottom,
-            intArrayOf(Color.WHITE.alpha(235).mul(a), Color.WHITE.alpha(50).mul(a), Color.WHITE.alpha(25).mul(a), Color.WHITE.alpha(160).mul(a)),
-            floatArrayOf(0f, 0.38f, 0.62f, 1f), Shader.TileMode.CLAMP)
-        tmp2.set(r); tmp2.inset(dp(0.7f), dp(0.7f))
-        c.drawRoundRect(tmp2, rad, rad, stroke)
-        stroke.strokeWidth = dp(1f)
-        stroke.shader = LinearGradient(r.left, r.bottom, r.right, r.top,
-            intArrayOf(0x5560E0FF.mul(a), Color.TRANSPARENT, 0x45FF70D0.mul(a)), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
-        tmp2.set(r); tmp2.inset(dp(2.2f), dp(2.2f))
-        c.drawRoundRect(tmp2, max(0f, rad - dp(1.5f)), max(0f, rad - dp(1.5f)), stroke)
-        stroke.shader = null
     }
 
     private fun textColor(k: Key) = when (k.t) {
         T.ENTER -> t.accentText
         T.CHAR, T.SPACE -> t.text
-        T.SHIFT -> if (t.glass > 0) lerpColor(t.modText, t.accentText, shiftLevel()) else t.modText
+        T.SHIFT -> lerpColor(t.modText, t.bottom, shiftLevel())
         else -> t.modText
-    }
-
-    private fun shadowFor(p: Paint) {
-        if (t.glass == 2) p.setShadowLayer(dp(2f), 0f, dp(0.5f), if (t.dark) 0x66000000 else 0x55FFFFFF)
-        else p.clearShadowLayer()
     }
 
     private fun drawLabel(c: Canvas, k: Key, r: RectF, a: Float) {
@@ -935,18 +814,18 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             T.ENTER -> icon(c, k.label, r.centerX(), r.centerY(), 24f, col, false)
             T.EMOJI -> icon(c, Ic.MOOD, r.centerX(), r.centerY(), 22f, col, false)
             T.SPACE -> if (mode == Mode.LETTERS && r.width() > dp(70f)) {
-                text.typeface = gsf; text.textSize = dp(13f); text.color = t.hint.mul(a); shadowFor(text)
+                text.typeface = gsf; text.textSize = dp(13f); text.color = t.hint.mul(a)
                 c.drawText(if (gap > dp(30f)) "" else k.label, r.centerX(), r.centerY() + dp(4.5f), text)
             }
             T.SYM, T.SYM2, T.ABC -> {
-                text.typeface = gsfMed; text.textSize = dp(15f); text.color = col; shadowFor(text)
+                text.typeface = gsfMed; text.textSize = dp(15f); text.color = col
                 c.drawText(k.label, r.centerX(), r.centerY() + dp(5f), text)
             }
             T.CHAR -> {
-                text.typeface = gsf; shadowFor(text)
+                text.typeface = gsf
                 val lbl = k.label
                 text.textSize = dp(if (lbl.length > 1) 17f else if (mode == Mode.NUM || mode == Mode.PHONE) 26f else 23f)
-                val base = r.centerY() + text.textSize * 0.35f
+                val base = r.centerY() + text.textSize * 0.35f + (if (k.hint.isNotEmpty() || (k.label == "å" && layout.rows[0][0].hint.isNotEmpty())) dp(2.5f) else 0f)
                 val sl = if (mode == Mode.LETTERS && lbl.length == 1 && lbl.uppercase() != lbl) shiftLevel() else 0f
                 if (sl <= 0.001f) { text.color = col; c.drawText(lbl, r.centerX(), base, text) }
                 else if (sl >= 0.999f) { text.color = col; c.drawText(lbl.uppercase(), r.centerX(), base, text) }
@@ -955,22 +834,20 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                     text.color = col.mul(sl); c.drawText(lbl.uppercase(), r.centerX(), base - dp(3f) * (1f - sl), text)
                 }
                 if (k.hint.isNotEmpty()) {
-                    text.textSize = dp(11f); text.color = t.hint.mul(a)
-                    c.drawText(k.hint, r.right - dp(9f), r.top + dp(14f), text)
+                    text.textSize = dp(10f); text.color = t.hint.mul(a * 0.85f)
+                    c.drawText(k.hint, r.right - dp(8f), r.top + dp(12.5f), text)
                 }
             }
         }
-        text.clearShadowLayer()
     }
 
     private fun caseOf(s: String) = if (mode == Mode.LETTERS && shift > 0 && s.length == 1) s.uppercase() else s
 
     internal fun icon(c: Canvas, sym: String, cx: Float, cy: Float, sizeDp: Float, color: Int, filled: Boolean) {
         text.typeface = if (filled) symF else symO
-        text.textSize = dp(sizeDp); text.color = color; shadowFor(text)
+        text.textSize = dp(sizeDp); text.color = color
         val fm = text.fontMetrics
         c.drawText(sym, cx, cy - (fm.ascent + fm.descent) / 2, text)
-        text.clearShadowLayer()
     }
 
     /** Four-point AI sparkle with a blue–violet–rose gradient (rotates slowly while Gemini works). */
@@ -1004,14 +881,38 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private var sizePanel = false
     private var sizeSliding = false
     private val sizeTrack = RectF()
+    private var gemOn = false
+    private val stripPad get() = dp(6f)
+    /** Where the field starts and ends; Gemini's round button sits to the left of it. */
+    private val fieldL get() = kbL + side + dp(3f) + (if (gemOn) stripH - 2 * stripPad + dp(7f) else 0f)
+    private val fieldR get() = kbR - side - dp(3f)
+
+    private fun drawField(c: Canvas) {
+        gemOn = showGemini && "gem" in Prefs.tools(context)
+        val h = stripH; val bs = h - 2 * stripPad
+        if (gemOn) {
+            val x = kbL + side + dp(3f)
+            val g = RectF(x, stripPad, x + bs, h - stripPad)
+            stripSlots += "t:gem" to RectF(kbL, 0f, g.right + dp(3f), h)
+            val on = pressedSlot == "t:gem"
+            fill.color = if (on) t.sel else t.mod
+            c.drawOval(g, fill); light.edge(c, g, bs / 2, 1f)
+            sparkle(c, g.centerX(), g.centerY(), dp(if (on) 19f else 22f))
+        }
+        val f = RectF(fieldL, stripPad, fieldR, h - stripPad)
+        fill.color = t.field; c.drawRoundRect(f, bs / 2, bs / 2, fill)
+        light.edge(c, f, bs / 2, 1f)
+    }
+
     private fun drawStrip(c: Canvas) {
-        stripSlots.clear()
+        stripSlots.clear(); gemOn = false
         if (mode == Mode.GEMINI) { gem.drawHeader(c, t); return }
         if (mode == Mode.CLIP) { clip.drawHeader(c, t); return }
         if (mode == Mode.TOOLS) { tools.drawHeader(c, t); return }
+        composeText?.let { drawCompose(c, it); return }
+        drawField(c)
         if (soundPanel) { drawSoundPanel(c); return }
         if (sizePanel) { drawSizePanel(c); return }
-        composeText?.let { drawCompose(c, it); return }
         liveLang?.let { drawLive(c, it); return }
         tip?.let { if (suggestions.isEmpty() && recent == null) { drawTip(c, it); return } }
         val showSug = mode != Mode.EMOJI && suggestions.isNotEmpty()
@@ -1025,7 +926,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (showSug && showOldSug && sp < 1f && calChip == null) { drawSugCross(c, sp); return }
         val cal = calChip
         if (cal != null && showSug) {
-            val cw = drawCalChip(c, cal, kbL + side + dp(4f))
+            val cw = drawCalChip(c, cal, fieldL + dp(4f))
             drawSuggestions(c, suggestions.take(2), sp, true, cw + dp(6f))
         } else if (showSug) drawSuggestions(c, suggestions, sp, true) else drawToolbar(c, sp, true)
     }
@@ -1036,12 +937,12 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val h = stripH
         text.typeface = gsfMed; text.textSize = dp(13.5f)
         val w = text.measureText(hit.label) + dp(46f)
-        val r = RectF(x, dp(7f) + (1f - ip) * dp(10f), x + w, h - dp(7f) + (1f - ip) * dp(10f))
+        val r = RectF(x, dp(10f) + (1f - ip) * dp(8f), x + w, h - dp(10f) + (1f - ip) * dp(8f))
         stripSlots += "cal" to r
-        fill.color = (if (pressedSlot == "cal") t.accent else t.accent.alpha(70)).mul(ip)
+        fill.color = (if (pressedSlot == "cal") t.sel else t.mod).mul(ip)
         c.drawRoundRect(r, r.height() / 2, r.height() / 2, fill)
-        icon(c, Ic.EVENT, r.left + dp(18f), r.centerY(), 17f, (if (pressedSlot == "cal") t.accentText else t.text).mul(ip), false)
-        text.textAlign = Paint.Align.LEFT; text.color = (if (pressedSlot == "cal") t.accentText else t.text).mul(ip)
+        icon(c, Ic.EVENT, r.left + dp(18f), r.centerY(), 17f, t.text.mul(ip), false)
+        text.textAlign = Paint.Align.LEFT; text.color = t.text.mul(ip)
         c.drawText(hit.label, r.left + dp(34f), r.centerY() + dp(5f), text)
         text.textAlign = Paint.Align.CENTER
         return r.right
@@ -1053,11 +954,10 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private var tipAt = 0L
     private fun drawTip(c: Canvas, s: String) {
         val p = ease(prog(tipAt, 320)); if (p < 1f) animating = true
-        val h = stripH; val L = kbL + side + dp(4f); val R = kbR - side - dp(4f)
-        val r = RectF(L, dp(7f) + (1f - p) * dp(8f), R, h - dp(7f) + (1f - p) * dp(8f))
+        val h = stripH
+        val r = RectF(fieldL, stripPad + (1f - p) * dp(6f), fieldR, h - stripPad + (1f - p) * dp(6f))
         stripSlots += "tip" to r
-        fill.color = t.accent.alpha(60).mul(p); c.drawRoundRect(r, r.height() / 2, r.height() / 2, fill)
-        icon(c, Ic.LIGHTBULB, r.left + dp(20f), r.centerY(), 18f, t.text.mul(p), false)
+        icon(c, Ic.LIGHTBULB, r.left + dp(20f), r.centerY(), 18f, t.lite.mul(p), false)
         text.typeface = gsfMed; text.textSize = dp(14f); text.textAlign = Paint.Align.LEFT; text.color = t.text.mul(p)
         c.drawText(TextUtils.ellipsize(s, text, r.width() - dp(48f), TextUtils.TruncateAt.END).toString(), r.left + dp(38f), r.centerY() + dp(5f), text)
         text.textAlign = Paint.Align.CENTER
@@ -1067,38 +967,31 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private fun drawLive(c: Canvas, lang0: String) {
         val ask = lang0 == "?"
         val lang = if (ask) "Välj språk" else lang0
-        val h = stripH; val L = kbL + side + dp(4f); val R = kbR - side - dp(4f)
+        val h = stripH; val L = fieldL + dp(4f); val R = fieldR
         val ip = ease(prog(stripAt, 260)); if (ip < 1f) animating = true
         text.typeface = gsfMed; text.textSize = dp(13f)
         val pillW = text.measureText(lang) + dp(46f)
-        val pill = RectF(L, dp(7f), L + pillW, h - dp(7f))
+        val pill = RectF(L, dp(10f), L + pillW, h - dp(10f))
         val close = RectF(R - dp(40f), 0f, R, h)
-        val prev = RectF(pill.right + dp(6f), dp(5f), close.left - dp(4f), h - dp(5f))
+        val prev = RectF(pill.right + dp(2f), dp(10f), close.left, h - dp(10f))
         stripSlots += "live:lang" to pill; stripSlots += "live:stop" to close; stripSlots += "live:apply" to prev
         if (ask) {   // a soft breathing ring: "pick their language first"
             animating = true
             val br = ((kotlin.math.sin(now() / 260.0) + 1) / 2).toFloat()
-            fill.color = t.accent.alpha((70 * br).toInt()).mul(ip)
+            fill.color = t.lite.alpha((80 * br).toInt()).mul(ip)
             c.drawRoundRect(pill.left - dp(4f) * br, pill.top - dp(4f) * br, pill.right + dp(4f) * br, pill.bottom + dp(4f) * br, pill.height(), pill.height(), fill)
         }
-        fill.color = t.accent.mul(ip); c.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, fill)
-        icon(c, Ic.GLOBE, pill.left + dp(16f), pill.centerY(), 16f, t.accentText.mul(ip), false)
-        text.textAlign = Paint.Align.LEFT; text.color = t.accentText.mul(ip)
+        fill.color = (if (pressedSlot == "live:lang") t.sel else t.mod).mul(ip); c.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, fill)
+        icon(c, Ic.GLOBE, pill.left + dp(16f), pill.centerY(), 16f, t.text.mul(ip), false)
+        text.textAlign = Paint.Align.LEFT; text.color = t.text.mul(ip)
         c.drawText(lang, pill.left + dp(30f), pill.centerY() + dp(4.5f), text)
         // preview: the newest translation slides in softly
         val pp = ease(prog(livePreviewAt, 200)); if (pp < 1f) animating = true
-        fill.color = (if (pressedSlot == "live:apply") t.pressed else t.mod).mul(ip)
+        fill.color = (if (pressedSlot == "live:apply") t.pressed else Color.TRANSPARENT).mul(ip)
         c.drawRoundRect(prev, prev.height() / 2, prev.height() / 2, fill)
         text.typeface = gsf; text.textSize = dp(14.5f)
         val s = if (livePreview.isEmpty()) (if (ask) "Vilket språk skriver de?" else "Skriv – blir ${lang.lowercase()}") else livePreview
         val dim = livePreview.isEmpty() || liveIsNote
-        if (liveIsNote && livePreview.startsWith("Hämtar")) {   // working: a soft pulse travelling through the pill
-            animating = true
-            val ph = (now() % 1200L) / 1200f
-            fill.color = t.accent.alpha(50).mul(ip)
-            val px = prev.left + prev.width() * ph
-            c.save(); c.clipRect(prev); c.drawRect(px - dp(40f), prev.top, px + dp(40f), prev.bottom, fill); c.restore()
-        }
         text.color = (if (dim) t.hint else t.text).mul(ip * (0.4f + 0.6f * pp))
         var disp = s
         val avail = prev.width() - dp(24f)
@@ -1114,8 +1007,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     /** Typing: slots whose word stays the same don't move at all; changed ones fade over in place. */
     private fun drawSugCross(c: Canvas, p: Float) {
-        val h = stripH; val L = kbL
-        val sw = (kbR - L - 2 * side) / 3f
+        val h = stripH; val L = fieldL - side + dp(5f)
+        val sw = (fieldR - fieldL - dp(10f)) / 3f
         val on = sugOrder(suggestions.size); val off = sugOrder(oldSuggestions.size)
         for (i in 0 until 3) {
             val r = RectF(L + side + i * sw, 0f, L + side + (i + 1) * sw, h)
@@ -1124,48 +1017,44 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             text.typeface = if (i == 1) gsfMed else gsf; text.textSize = dp(16f)
             fun word(s: String, a: Float) {
                 if (a <= 0.01f) return
-                text.color = t.text.mul(a); shadowFor(text)
+                text.color = (if (i == 1) t.text else t.modText.alpha(185)).mul(a)
                 c.drawText(TextUtils.ellipsize(s, text, sw - dp(12f), TextUtils.TruncateAt.END).toString(), r.centerX(), h / 2 + dp(5.5f), text)
-                text.clearShadowLayer()
             }
             if (nw != null) stripSlots += "s:$nw" to r
-            if (nw != null && pressedSlot == "s:$nw") { fill.color = t.pressed; c.drawRoundRect(r.left + dp(4f), dp(6f), r.right - dp(4f), h - dp(6f), dp(20f), dp(20f), fill) }
+            if (nw != null && pressedSlot == "s:$nw") { fill.color = t.pressed; c.drawRoundRect(r.left + dp(4f), dp(10f), r.right - dp(4f), h - dp(10f), dp(16f), dp(16f), fill) }
             if (nw == ow) { if (nw != null) word(nw, 1f) }
             else {
                 ow?.let { word(it, (1f - p) * (1f - p)) }
                 nw?.let { word(it, p) }
             }
-            if (i < 2) { fill.color = t.hint.alpha(60); c.drawRect(r.right - dp(0.5f), dp(14f), r.right + dp(0.5f), h - dp(14f), fill) }
         }
     }
 
     private fun drawSuggestions(c: Canvas, list: List<String>, a: Float, live: Boolean, leftX: Float = -1f) {
         if (a <= 0.01f) return
-        val h = stripH; val w = kbR; val L = if (leftX >= 0f) leftX - side else kbL
+        val h = stripH; val L = (if (leftX >= 0f) leftX else fieldL + dp(5f)) - side
         val order = when (list.size) { 1 -> listOf(-1, 0, -1); 2 -> listOf(1, 0, -1); else -> listOf(1, 0, 2) }
-        val sw = (w - L - 2 * side) / 3f
+        val sw = (fieldR - dp(5f) - side - L) / 3f
         val dy = (1f - a) * dp(3f) * (if (live) 1f else -1f)
         order.forEachIndexed { i, si ->
             val r = RectF(L + side + i * sw, 0f, L + side + (i + 1) * sw, h)
             if (si >= 0 && si < list.size) {
                 val s = list[si]
                 if (live) stripSlots += "s:$s" to r
-                text.typeface = if (i == 1) gsfMed else gsf; text.textSize = dp(16f); text.color = t.text.mul(a); shadowFor(text)
+                text.typeface = if (i == 1) gsfMed else gsf; text.textSize = dp(16f); text.color = (if (i == 1) t.text else t.modText.alpha(185)).mul(a)
                 val e = TextUtils.ellipsize(s, text, sw - dp(12f), TextUtils.TruncateAt.END).toString()
-                if (live && pressedSlot == "s:$s") { fill.color = t.pressed; c.drawRoundRect(r.left + dp(4f), dp(6f), r.right - dp(4f), h - dp(6f), dp(20f), dp(20f), fill) }
+                if (live && pressedSlot == "s:$s") { fill.color = t.pressed; c.drawRoundRect(r.left + dp(4f), dp(10f), r.right - dp(4f), h - dp(10f), dp(16f), dp(16f), fill) }
                 c.drawText(e, r.centerX(), h / 2 + dp(5.5f) + dy, text)
-                text.clearShadowLayer()
             }
-            if (i < 2) { fill.color = t.hint.alpha(60).mul(a); c.drawRect(r.right - dp(0.5f), dp(14f), r.right + dp(0.5f), h - dp(14f), fill) }
         }
     }
 
     private fun drawToolbar(c: Canvas, a: Float, live: Boolean) {
         if (a <= 0.01f) return
-        val h = stripH; val w = kbR; val L = kbL; val sz = dp(44f)
+        val h = stripH; val sz = dp(44f)
         val slots = ArrayList<Pair<String, RectF>>()
-        val hide = RectF(w - side - dp(4f) - sz, 0f, w - side - dp(4f), h)
-        var startX = L + side + dp(4f)
+        val hide = RectF(fieldR - sz - dp(2f), 0f, fieldR - dp(2f), h)
+        var startX = fieldL + dp(4f)
         val rc = recent
         if (rc != null && mode != Mode.EMOJI) {
             val ip = ease(prog(recentAt, 320))
@@ -1174,9 +1063,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             text.typeface = gsfMed; text.textSize = dp(14f)
             val maxW = (hide.left - startX) * 0.58f
             val cw = min(maxW, text.measureText(label) + dp(if (rc.uri != null) 58f else 50f))
-            val chip = RectF(startX, dp(7f) + (1f - ip) * dp(8f), startX + cw, h - dp(7f) + (1f - ip) * dp(8f))
+            val chip = RectF(startX, dp(10f) + (1f - ip) * dp(6f), startX + cw, h - dp(10f) + (1f - ip) * dp(6f))
             if (live) stripSlots += "r:chip" to chip
-            fill.color = (if (live && pressedSlot == "r:chip") t.accent else t.mod).mul(a * ip)
+            fill.color = (if (live && pressedSlot == "r:chip") t.sel else t.mod).mul(a * ip)
             c.drawRoundRect(chip, chip.height() / 2, chip.height() / 2, fill)
             if (rc.uri != null) {
                 val bmp = Shots.thumb(context, rc.uri) { invalidate() }
@@ -1191,12 +1080,12 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             startX = chip.right + dp(6f)
         }
         val fit = ((hide.left - startX) / sz).toInt()
-        val list = Prefs.tools(context).filter { it != "gem" || showGemini }.take(fit.coerceAtLeast(0))
+        val list = Prefs.tools(context).filter { it != "gem" }.take(fit.coerceAtLeast(0))
         list.forEachIndexed { i, id -> slots += "t:$id" to RectF(startX + i * sz, 0f, startX + (i + 1) * sz, h) }
         slots += "t:hide" to hide
         if (live) stripSlots += slots
         for ((id, r) in slots) {
-            if (live && pressedSlot == id) { fill.color = t.pressed; c.drawCircle(r.centerX(), r.centerY(), dp(19f), fill) }
+            if (live && pressedSlot == id) { fill.color = t.pressed; c.drawCircle(r.centerX(), r.centerY(), dp(17f), fill) }
             toolIcon(c, id.substring(2), r.centerX(), r.centerY(), a)
         }
     }
@@ -1208,25 +1097,26 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             "mood" -> icon(c, Ic.MOOD, cx, cy, 22f, col, false)
             "clip" -> icon(c, Ic.PASTE, cx, cy, 22f, col, false)
             "vol" -> icon(c, if (Prefs.sound(context)) Ic.VOLUME else Ic.VOLUME_OFF, cx, cy, 22f, col, false)
-            "pal" -> icon(c, Ic.PALETTE, cx, cy, 22f, col, false)
+            "pal" -> icon(c, Ic.LIGHTBULB, cx, cy, 22f, col, false)
             "set" -> icon(c, Ic.SETTINGS, cx, cy, 22f, col, false)
             "hand" -> icon(c, Ic.HAND, cx, cy, 22f, col, false)
             "kbd" -> icon(c, Ic.KEYBOARD, cx, cy, 22f, col, false)
-            "tr" -> icon(c, Ic.GLOBE, cx, cy, 22f, if (liveLang != null) t.accent.mul(a) else col, false)
+            "tr" -> icon(c, Ic.GLOBE, cx, cy, 22f, if (liveLang != null) t.lite.mul(a) else col, false)
             "hide" -> icon(c, Ic.HIDE, cx, cy, 22f, col, false)
         }
     }
 
+    private val blink = Runnable { if (composeText != null) invalidate() }
     private fun drawCompose(c: Canvas, txt: String) {
         val h = stripH; val L = kbL + side + dp(4f); val R = kbR - side - dp(4f)
         val close = RectF(L, 0f, L + dp(40f), h)
-        val send = RectF(R - dp(44f), dp(4f), R, h - dp(4f))
-        val pill = RectF(close.right + dp(2f), dp(6f), send.left - dp(6f), h - dp(6f))
+        val send = RectF(R - dp(41f), stripPad, R, h - stripPad)
+        val pill = RectF(close.right + dp(2f), stripPad, send.left - dp(7f), h - stripPad)
         stripSlots += "c:close" to close; stripSlots += "c:send" to send
         icon(c, Ic.CLOSE, close.centerX(), close.centerY(), 20f, t.modText, false)
-        fill.color = t.mod; c.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, fill)
-        Fx.glow(c, RectF(pill).apply { inset(-dp(1f), -dp(1f)) }, (now() % 600000) / 1000f, 0.55f, pill.height() / 2 + dp(1f), dp(5f))
-        animating = true
+        fill.color = t.field; c.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, fill)
+        light.edge(c, pill, pill.height() / 2, 1f)
+        removeCallbacks(blink); postDelayed(blink, 500)   // only the caret blinks
         sparkle(c, pill.left + dp(18f), pill.centerY(), dp(16f), 0f)
         text.textAlign = Paint.Align.LEFT; text.typeface = gsf; text.textSize = dp(14.5f)
         val shown = if (txt.isEmpty()) "Beskriv vad Gemini ska skriva…" else txt
@@ -1237,26 +1127,26 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         while (disp.length > 1 && text.measureText(disp) > avail) disp = disp.substring(1)
         c.drawText(disp, pill.left + dp(34f), pill.centerY() + dp(5f), text)
         if (txt.isNotEmpty() && (now() / 500) % 2 == 0L) {
-            fill.color = t.accent; val cx = pill.left + dp(34f) + text.measureText(disp) + dp(2f)
+            fill.color = t.lite; val cx = pill.left + dp(34f) + text.measureText(disp) + dp(2f)
             c.drawRect(cx, pill.centerY() - dp(9f), cx + dp(1.5f), pill.centerY() + dp(9f), fill)
         }
         text.textAlign = Paint.Align.CENTER
         fill.color = if (txt.isNotEmpty()) t.accent else t.mod
-        c.drawCircle(send.centerX(), send.centerY(), dp(18f), fill)
+        c.drawCircle(send.centerX(), send.centerY(), send.height() / 2, fill)
         icon(c, Ic.SEND, send.centerX(), send.centerY(), 18f, if (txt.isNotEmpty()) t.accentText else t.hint, false)
     }
 
     private fun drawSoundPanel(c: Canvas) {
         val a = ease(prog(panelAt, 200))
         if (a < 1f) animating = true
-        val h = stripH; val w = kbR
+        val h = stripH
         val on = Prefs.sound(context)
-        val mute = RectF(kbL + side + dp(2f), 0f, kbL + side + dp(46f), h)
-        val done = RectF(w - side - dp(46f), 0f, w - side - dp(2f), h)
+        val mute = RectF(fieldL + dp(2f), 0f, fieldL + dp(44f), h)
+        val done = RectF(fieldR - dp(44f), 0f, fieldR - dp(2f), h)
         text.typeface = gsfMed; text.textSize = dp(13.5f)
         val name = Sounds.styles[Prefs.soundStyle(context).coerceIn(0, Sounds.styles.size - 1)]
         val chipW = text.measureText(name) + dp(44f)
-        val chip = RectF(done.left - dp(6f) - chipW, dp(7f), done.left - dp(6f), h - dp(7f))
+        val chip = RectF(done.left - chipW, dp(10f), done.left, h - dp(10f))
         stripSlots += "i:mute" to mute; stripSlots += "i:style" to chip; stripSlots += "i:done" to done
         val dy = (1f - a) * dp(8f)
         icon(c, if (on) Ic.VOLUME else Ic.VOLUME_OFF, mute.centerX(), mute.centerY() + dy, 22f, t.modText.mul(a), on)
@@ -1265,40 +1155,40 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val v = Prefs.soundVolume(context) / 100f
         val x = volTrack.left + volTrack.width() * v
         fill.color = t.mod.mul(a); c.drawRoundRect(volTrack, dp(3f), dp(3f), fill)
-        fill.color = (if (on) t.accent else t.hint).mul(a)
+        fill.color = (if (on) t.lite else t.hint).mul(a)
         c.drawRoundRect(volTrack.left, volTrack.top, x, volTrack.bottom, dp(3f), dp(3f), fill)
         c.drawCircle(x, volTrack.centerY(), dp(if (volDrag) 11f else 9f), fill)
         // style chip
-        fill.color = (if (pressedSlot == "i:style") t.accent else t.mod).mul(a)
+        fill.color = (if (pressedSlot == "i:style") t.sel else t.mod).mul(a)
         c.drawRoundRect(chip, chip.height() / 2, chip.height() / 2, fill)
-        icon(c, Ic.EQ, chip.left + dp(16f), chip.centerY(), 16f, (if (pressedSlot == "i:style") t.accentText else t.modText).mul(a), false)
+        icon(c, Ic.EQ, chip.left + dp(16f), chip.centerY(), 16f, (if (pressedSlot == "i:style") t.selText else t.modText).mul(a), false)
         text.typeface = gsfMed; text.textSize = dp(13.5f)
-        text.color = (if (pressedSlot == "i:style") t.accentText else t.modText).mul(a)
+        text.color = (if (pressedSlot == "i:style") t.selText else t.modText).mul(a)
         c.drawText(name, chip.centerX() + dp(10f), chip.centerY() + dp(4.5f), text)
         icon(c, Ic.CHECK, done.centerX(), done.centerY() + dy, 22f, t.modText.mul(a), false)
     }
 
     private fun drawSizePanel(c: Canvas) {
         val a = ease(prog(panelAt, 220)); if (a < 1f) animating = true
-        val h = stripH; val L = kbL + side; val R = kbR - side
+        val h = stripH; val L = fieldL; val R = fieldR
         val dy = (1f - a) * dp(8f)
-        val more = RectF(R - dp(100f), dp(7f), R - dp(48f), h - dp(7f))
+        val more = RectF(R - dp(92f), dp(10f), R - dp(46f), h - dp(10f))
         val done = RectF(R - dp(44f), 0f, R, h)
         stripSlots += "z:more" to more; stripSlots += "z:done" to done
         text.typeface = gsfMed; text.textSize = dp(13f); text.textAlign = Paint.Align.LEFT; text.color = t.modText.mul(a)
         val lab = if (kbSize() < 0.33f) "Kompakt" else if (kbSize() < 0.66f) "Normal" else "Luftig"
         c.drawText(lab, L + dp(10f), h / 2 + dp(4.5f) + dy, text)
         text.textAlign = Paint.Align.CENTER
-        sizeTrack.set(L + dp(84f), h / 2 - dp(3f) + dy, more.left - dp(18f), h / 2 + dp(3f) + dy)
+        sizeTrack.set(L + dp(82f), h / 2 - dp(3f) + dy, more.left - dp(18f), h / 2 + dp(3f) + dy)
         fill.color = t.mod.mul(a); c.drawRoundRect(sizeTrack, dp(3f), dp(3f), fill)
         for (k in 0..2) { fill.color = t.hint.alpha(110).mul(a); c.drawCircle(sizeTrack.left + sizeTrack.width() * k / 2f, sizeTrack.centerY(), dp(2.2f), fill) }
         val x = sizeTrack.left + sizeTrack.width() * kbSize()
-        fill.color = t.accent.mul(a)
+        fill.color = t.lite.mul(a)
         c.drawRoundRect(sizeTrack.left, sizeTrack.top, x, sizeTrack.bottom, dp(3f), dp(3f), fill)
         c.drawCircle(x, sizeTrack.centerY(), dp(if (sizeSliding) 12f else 10f), fill)
-        fill.color = (if (pressedSlot == "z:more") t.accent else t.mod).mul(a)
+        fill.color = (if (pressedSlot == "z:more") t.sel else t.mod).mul(a)
         c.drawRoundRect(more, more.height() / 2, more.height() / 2, fill)
-        icon(c, Ic.SETTINGS, more.centerX(), more.centerY(), 18f, (if (pressedSlot == "z:more") t.accentText else t.modText).mul(a), false)
+        icon(c, Ic.SETTINGS, more.centerX(), more.centerY(), 18f, (if (pressedSlot == "z:more") t.selText else t.modText).mul(a), false)
         icon(c, Ic.CHECK, done.centerX(), done.centerY() + dy, 22f, t.modText.mul(a), false)
     }
 
@@ -1339,16 +1229,16 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val top = keysTop; val bottom = keysTop + keysH
         val cy = (top + bottom) / 2
         val bs = min(dp(44f), pr - pl - dp(8f))
-        val items = listOf("swap" to (if (right) Ic.CHEV_L else Ic.CHEV_R), "full" to Ic.EXPAND, "pal" to Ic.PALETTE, "set" to Ic.SETTINGS)
+        val items = listOf("swap" to (if (right) Ic.CHEV_L else Ic.CHEV_R), "full" to Ic.EXPAND, "set" to Ic.SETTINGS)
         val gapY = dp(10f)
         val totalH = items.size * bs + (items.size - 1) * gapY
         items.forEachIndexed { i, (id, ic) ->
             val y = cy - totalH / 2 + i * (bs + gapY)
             val rr = RectF(cx - bs / 2, y, cx + bs / 2, y + bs)
             sideHits += id to rr
-            fill.color = (if (pressedSide == id) t.accent else t.mod).mul(a)
-            c.drawRoundRect(rr, bs / 2, bs / 2, fill)
-            icon(c, ic, rr.centerX(), rr.centerY(), 20f, (if (pressedSide == id) t.accentText else t.modText).mul(a), false)
+            fill.color = (if (pressedSide == id) t.sel else t.mod).mul(a)
+            c.drawRoundRect(rr, bs / 2, bs / 2, fill); light.edge(c, rr, bs / 2, a)
+            icon(c, ic, rr.centerX(), rr.centerY(), 20f, t.modText.mul(a), false)
         }
         // grip on the keyboard's inner edge
         val gx = if (right) kbL else kbR
@@ -1384,7 +1274,6 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 if (e.actionMasked == MotionEvent.ACTION_UP && sideHits.any { it.first == id && it.second.contains(x, y) }) when (id) {
                     "swap" -> animOne(1f, if (right) 0f else 1f)
                     "full" -> animOne(0f, sideP)
-                    "pal" -> l.onCycleTheme()
                     "set" -> l.onSettings()
                 }
                 return true
@@ -1475,7 +1364,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         animating = animating || inP < 1f || previewUp != 0L
         val a = inP * (1f - outP)
         val r = RectF(kr.r).apply { inset(gapX, gapY) }
-        val bw = max(r.width() + dp(8f), dp(44f)); val bh = rowH * 1.05f
+        val bw = max(r.width() + dp(16f), dp(52f)); val bh = rowH * 1.08f
         val left = (r.centerX() - bw / 2).coerceIn(dp(2f), width - bw - dp(2f))
         val top = max(dp(2f), r.top - bh - dp(4f))
         val b = RectF(left, top, left + bw, top + bh)
@@ -1484,11 +1373,17 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val s = (0.75f + 0.25f * inP) * (1f - 0.45f * outP)
         c.translate(0f, (r.centerY() - b.centerY()) * 0.85f * outP)
         c.scale(s, s, b.centerX(), b.bottom)
+        val pr = min(bw, bh) / 2
         fill.color = t.popup.mul(a)
-        fill.setShadowLayer(dp(6f), 0f, dp(2f), Color.BLACK.alpha((64 * a).toInt()))
-        c.drawRoundRect(b, dp(12f), dp(12f), fill)
+        fill.setShadowLayer(dp(9f), 0f, dp(4f), Color.BLACK.alpha(((110 - 65 * t.day) * a).toInt()))
+        c.drawRoundRect(b, pr, pr, fill)
         fill.clearShadowLayer()
-        if (t.glass == 2) liquidRim(c, b, dp(12f), false, a)
+        // the key's light reaches up into the drop
+        fill.color = Color.WHITE
+        fill.shader = LinearGradient(0f, b.bottom, 0f, b.top, intArrayOf(t.lightMid.alpha((150 * a * light.strength).toInt()), t.lightLow.alpha((60 * a * light.strength).toInt()), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.4f, 0.85f), Shader.TileMode.CLAMP)
+        c.drawRoundRect(b, pr, pr, fill); fill.shader = null
+        light.edge(c, b, pr, a)
         text.typeface = gsf; text.textSize = dp(30f); text.color = t.popupText.mul(a)
         c.drawText(caseOf(kr.key.label), b.centerX(), b.centerY() + dp(10.5f), text)
         c.restore()
@@ -1518,15 +1413,15 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         c.save()
         c.scale(0.85f + 0.15f * inP, 0.85f + 0.15f * inP, p.rects[0].centerX(), p.bg.bottom)
         fill.color = t.popup.mul(inP)
-        fill.setShadowLayer(dp(8f), 0f, dp(3f), Color.BLACK.alpha((72 * inP).toInt()))
-        c.drawRoundRect(p.bg, dp(14f), dp(14f), fill)
+        fill.setShadowLayer(dp(8f), 0f, dp(3f), Color.BLACK.alpha(((72 - 30 * t.day) * inP).toInt()))
+        c.drawRoundRect(p.bg, p.bg.height() / 2, p.bg.height() / 2, fill)
         fill.clearShadowLayer()
-        if (t.glass == 2) liquidRim(c, p.bg, dp(14f), false, inP)
+        light.edge(c, p.bg, p.bg.height() / 2, inP)
         p.items.forEachIndexed { i, s ->
             val r = p.rects[i]
-            if (i == p.sel) { fill.color = t.accent.mul(inP); c.drawRoundRect(RectF(r).apply { inset(dp(2f), dp(2f)) }, dp(10f), dp(10f), fill) }
+            if (i == p.sel) { fill.color = t.lite.mul(inP); c.drawRoundRect(RectF(r).apply { inset(dp(2f), dp(2f)) }, r.height() / 2, r.height() / 2, fill) }
             text.typeface = gsf; text.textSize = dp(if (s.length > 2) 15f else 22f)
-            text.color = (if (i == p.sel) t.accentText else t.popupText).mul(inP)
+            text.color = (if (i == p.sel) t.bottom else t.popupText).mul(inP)
             c.drawText(s, r.centerX(), r.centerY() + text.textSize * 0.35f, text)
         }
         c.restore()
@@ -1620,8 +1515,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             if (y + ch < top || y > h) return@forEachIndexed
             val r = RectF(x, y, x + cw, y + ch)
             val sel = l == cur || transPressed == "p:$l"
-            fill.color = (if (sel) t.accent else t.key).mul(p); c.drawRoundRect(r, ch / 2, ch / 2, fill)
-            text.typeface = gsfMed; text.textSize = dp(14f); text.color = (if (sel) t.accentText else t.text).mul(p)
+            fill.color = (if (sel) t.sel else t.mod).mul(p); c.drawRoundRect(r, ch / 2, ch / 2, fill)
+            text.typeface = gsfMed; text.textSize = dp(14f); text.color = t.text.mul(p)
             c.drawText(TextUtils.ellipsize(l, text, cw - dp(10f), TextUtils.TruncateAt.END).toString(), r.centerX(), r.centerY() + dp(5f), text)
             transHits += "p:$l" to r
         }
@@ -1657,7 +1552,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val head = when { transNote != null -> "Översätt"; items.isEmpty() -> "Läser chatten…"; same -> "Redan på svenska"; else -> "${transFrom ?: "Deras språk"} → svenska" }
         c.drawText(head, L + dp(6f), dp(25f), text)
         if (transNote == null) {
-            text.textAlign = Paint.Align.RIGHT; text.color = t.accent
+            text.textAlign = Paint.Align.RIGHT; text.color = t.lite
             val full = "Hela skärmen"; val fw = text.measureText(full)
             c.drawText(full, R - dp(6f), dp(25f), text)
             transHits += "full" to RectF(R - fw - dp(16f), 0f, R, dp(40f))
@@ -1702,7 +1597,9 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             if (k < 1f) animating = true
             val dup = o.trim().equals(tr.trim(), true)
             val sl = cardLayout(tr, 16f, w, 3, gsf); val so = cardLayout(if (dup) " " else o, 12.5f, w, 1, gsf)
+            cardText.typeface = gsf; cardText.textSize = dp(16f)   // the layouts share one paint: measure each at its own size
             var mw = 0f; for (li in 0 until sl.lineCount) mw = max(mw, sl.getLineWidth(li))
+            cardText.textSize = dp(12.5f)
             for (li in 0 until so.lineCount) mw = max(mw, so.getLineWidth(li))
             val bh = sl.height + (if (dup) 0 else so.height) + dp(18f)
             val r = RectF(L, y, L + mw + dp(28f), y + bh)
@@ -1752,25 +1649,6 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         }
     }
 
-    /** Grip pill: grows and lights up while you hold it; shows how big the keyboard is. */
-    private fun drawGrip(c: Canvas) {
-        if (panelMode()) return
-        val k = if (gripping) 1f else 1f - ease(prog(sizeAt, 300))
-        if (!gripping && k > 0f) animating = true
-        val w = dp(40f) + dp(28f) * k; val hh = dp(4f) + dp(2f) * k
-        val cy = gripH / 2 + dp(2f)
-        fill.color = if (k > 0.01f) lerpColor(t.hint.alpha(120), t.accent, k) else t.hint.alpha(120)
-        c.drawRoundRect(width / 2f - w / 2, cy - hh / 2, width / 2f + w / 2, cy + hh / 2, hh / 2, hh / 2, fill)
-        if (gripping) {
-            val pct = if (kbSize() < 0.33f) "Kompakt" else if (kbSize() < 0.66f) "Normal" else "Luftig"
-            text.typeface = gsfMed; text.textSize = dp(12f); text.color = t.accentText
-            val lw = text.measureText(pct) + dp(20f)
-            fill.color = t.accent
-            c.drawRoundRect(width / 2f + w / 2 + dp(8f), cy - dp(11f), width / 2f + w / 2 + dp(8f) + lw, cy + dp(11f), dp(11f), dp(11f), fill)
-            c.drawText(pct, width / 2f + w / 2 + dp(8f) + lw / 2, cy + dp(4.2f), text)
-        }
-    }
-
     private fun cardTouch(e: MotionEvent, off: Float) {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) gripping = false
         if (gripping || (e.actionMasked == MotionEvent.ACTION_DOWN && e.y - off < gripH + dp(6f))) { gripTouch(e); return }
@@ -1812,6 +1690,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     var composeText: String? = null
         set(v) { field = v; stripAt = now(); invalidate() }
     fun closeGemini() { mode = Mode.LETTERS; l.onModeChanged() }
+    /** Your word was just corrected: a few sparks gather in the middle of the field, so you notice and can undo. */
+    fun fixed() { light.burst((fieldL + fieldR) / 2, stripH / 2 + cardH(), 7, dp(34f), inward = true); invalidate() }
     internal fun requestFrame() = postInvalidateOnAnimation()
     internal val listener get() = l
 
@@ -1896,11 +1776,10 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         c.save()
         c.translate(puckX, puckY); c.rotate(ang); c.scale(1f + stretch, 1f - stretch * 0.55f)
         val rr = RectF(-rad, -rad, rad, rad)
-        fill.color = Color.BLACK.alpha((60 * tl).toInt())
-        c.drawOval(RectF(rr).apply { offset(0f, dp(3f)) }, fill)
-        fill.color = (if (t.glass > 0) t.accent.alpha(110) else t.accent.alpha(205)).mul(tl)
+        fill.color = Color.WHITE.alpha((34 * tl).toInt())
         c.drawOval(rr, fill)
-        liquidRim(c, rr, rad, true, tl)
+        stroke.shader = null; stroke.strokeWidth = dp(1.4f); stroke.color = t.lightHi.alpha((210 * tl).toInt())
+        c.drawOval(rr, stroke)
         fill.color = Color.WHITE.alpha((230 * tl).toInt())
         c.drawCircle(0f, 0f, dp(4f), fill)
         c.restore()
@@ -2031,7 +1910,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
                 }
                 if (y < keysTop) {
                     pressedSlot = stripSlots.firstOrNull { it.second.contains(x, y) }?.first
-                    if (pressedSlot != null) { l.feedback(); l.sound(Sounds.KEY); invalidate() }
+                    if (pressedSlot != null) { l.feedback(); l.sound(Sounds.KEY); light.tap(x, stripH / 2 + cardH(), dp(54f)); invalidate() }
                     if (!sizePanel && (pressedSlot?.startsWith("t:") == true || (pressedSlot == null && suggestions.isEmpty() && !soundPanel))) postDelayed(toolsLong, 600)
                     return true
                 }
@@ -2256,7 +2135,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         when (k.t) {
             T.CHAR -> { l.onText(caseOf(k.text)); post { smartRoll() } }
             T.SPACE -> if (!spaceMoved) { l.onSpace(); if (rollOn() && Prefs.smartRoll(context)) rollTo(1f) }
-            T.ENTER -> l.onEnter()
+            T.ENTER -> { light.wave(kr.r.centerX(), kr.r.centerY() + cardH()); l.onEnter() }
             T.SYM -> { mode = Mode.SYM; l.onModeChanged() }
             T.SYM2 -> { mode = Mode.SYM2; l.onModeChanged() }
             T.ABC -> { mode = Mode.LETTERS; l.onModeChanged() }
@@ -2287,11 +2166,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         }
         if (s.startsWith("t:")) {
             when (s.substring(2)) {
-                "gem" -> l.onGemini()
+                "gem" -> { light.burst(kbL + side + stripH / 2, stripH / 2 + cardH(), 14, dp(58f)); light.flare(1f, 1200); l.onGemini() }
                 "mood" -> openEmoji()
                 "clip" -> openClip()
                 "vol" -> { soundPanel = true; panelAt = now(); invalidate() }
-                "pal" -> l.onCycleTheme()
+                "pal" -> l.onCycleLight()
                 "set" -> { sizePanel = true; panelAt = now(); invalidate() }
                 "hand" -> if (oneOn()) animOne(0f, sideP) else animOne(1f, Prefs.oneSide(context))
                 "kbd" -> l.onPickIme()
@@ -2305,7 +2184,6 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             Ic.MOOD -> openEmoji()
             Ic.PASTE -> l.onPaste()
             Ic.SETTINGS -> l.onSettings()
-            Ic.PALETTE -> l.onCycleTheme()
             Ic.HIDE -> playExit { l.onHide() }
             "hand" -> animOne(1f, Prefs.oneSide(context))
             "vol" -> { soundPanel = true; panelAt = now(); invalidate() }
@@ -2338,6 +2216,8 @@ internal class GeminiPanel(private val v: KeyboardView) {
     fun replies(list: List<String>) { if (phase == Phase.LOADING) { replyList = list; go(Phase.REPLIES) } }
     fun openChatLang() { sources = emptyList(); openAt = now(); langForScreen = false; langForChat = true; go(Phase.LANG) }
     private var phase = Phase.SCAN
+    /** Gemini is reading or thinking: the light under the keys ripples. */
+    val busy get() = phase == Phase.LOADING || phase == Phase.SCAN
     private var phaseAt = 0L
     private var openAt = 0L
     private var sources: List<Pair<String, String>> = emptyList()   // label to text
@@ -2367,7 +2247,13 @@ internal class GeminiPanel(private val v: KeyboardView) {
     private var backTo = Phase.CHOOSE
     private fun go(p: Phase) {
         if (p == Phase.LANG) backTo = if (phase == Phase.FIX || phase == Phase.RESULT) phase else Phase.CHOOSE
-        phase = p; phaseAt = now(); scroll = 0f; v.invalidate()
+        phase = p; phaseAt = now(); scroll = 0f
+        if (p == Phase.RESULT || p == Phase.REPLIES) {   // the answer arrives: a flash from below, sparks gather into the card
+            v.light.flare(1f, 1400)
+            v.light.burst(v.width / 2f, v.keysTop + v.keysH * 0.4f, 16, dp(130f), inward = true)
+            v.listener.feedback(true)
+        }
+        v.invalidate()
     }
     private val canBack get() = phase != Phase.CHOOSE && phase != Phase.SCAN
 
@@ -2410,17 +2296,6 @@ internal class GeminiPanel(private val v: KeyboardView) {
         val close = RectF(v.width - v.side - dp(48f), 0f, v.width - v.side - dp(4f), h)
         hits.removeAll { it.first == "close" || it.first == "title" }
         hits += "close" to close
-        if (false) {   // the language chip is gone: translations go to Swedish, replies follow the chat
-            val label = "Språk: " + Prefs.lastLang(v.context)
-            v.text.typeface = v.gsfMed; v.text.textSize = dp(13f)
-            val w = v.text.measureText(label) + dp(26f)
-            val chip = RectF(close.left - w - dp(4f), dp(8f), close.left - dp(4f), h - dp(8f))
-            v.fill.color = if (pressed == "title") t.accent else t.mod
-            c.drawRoundRect(chip, chip.height() / 2, chip.height() / 2, v.fill)
-            v.text.color = if (pressed == "title") t.accentText else t.modText
-            c.drawText(label, chip.centerX(), chip.centerY() + dp(4.5f), v.text)
-            hits += "title" to chip
-        }
         if (pressed == "close") { v.fill.color = t.pressed; c.drawCircle(close.centerX(), close.centerY(), dp(19f), v.fill) }
         v.icon(c, Ic.CLOSE, close.centerX(), close.centerY(), 22f, t.modText, false)
     }
@@ -2428,8 +2303,6 @@ internal class GeminiPanel(private val v: KeyboardView) {
     fun draw(c: Canvas, t: KbTheme, alpha: Float) {
         hits.removeAll { it.first != "close" && it.first != "hback" && it.first != "title" }
         val a = area
-        val openP = ease(prog(openAt, 450))
-        glow(c, a, openP * alpha)
         val top = v.keysTop + dp(4f)
         val box = RectF(v.side + dp(8f), top, v.width - v.side - dp(8f), a.bottom - dp(10f))
         val pp = ease(prog(phaseAt, 260))
@@ -2452,7 +2325,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
                     val lw = box.width() - dp(32f) - (if (i == 3) box.width() * 0.35f else 0f)
                     val r = RectF(box.left + dp(16f), box.top + dp(22f) + i * dp(26f), box.left + dp(16f) + lw, box.top + dp(36f) + i * dp(26f))
                     v.fill.shader = LinearGradient(box.left + (shimmerX * 2 - 0.6f) * box.width(), 0f, box.left + (shimmerX * 2 - 0.1f) * box.width(), 0f,
-                        intArrayOf(t.mod, 0xFF8AB4F8.toInt().alpha(170), 0xFFC58AF9.toInt().alpha(170), t.mod), null, Shader.TileMode.CLAMP)
+                        intArrayOf(t.sel.alpha(90), t.lightMid.alpha(190), t.lightHi.alpha(200), t.sel.alpha(90)), null, Shader.TileMode.CLAMP)
                     c.drawRoundRect(r, dp(7f), dp(7f), v.fill)
                 }
                 v.fill.shader = null
@@ -2473,7 +2346,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
                 val msg = when (error) {
                     "nokey" -> "Lägg in din gratis Gemini-nyckel i Glastangents inställningar för att använda Gemini här.\n\n" +
                         "Översätt skärmen och Kopiera text fungerar utan nyckel."
-                    "screenoff" -> "För att Gemini ska kunna läsa skärmen: slå på \"Glastangent – glasbakgrund\" under Tillgänglighet. Den tar bara en bild när du ber om det."
+                    "screenoff" -> "För att Gemini ska kunna läsa skärmen: slå på \"Glastangent – läs skärmen\" under Tillgänglighet. Den tar bara en bild när du ber om det."
                     else -> error
                 }
                 textBlock(c, t, msg, RectF(box.left, box.top, box.right, box.bottom - dp(56f)), pp, 0f)
@@ -2483,21 +2356,14 @@ internal class GeminiPanel(private val v: KeyboardView) {
                     else listOf("again" to "Försök igen", "back" to "Tillbaka"))
             }
         }
-        v.requestFrame()
-    }
-
-    /** Flowing Gemini glow along the panel edge (GPU shader), plus a light wash while reading. */
-    private fun glow(c: Canvas, a: RectF, alpha: Float) {
-        if (alpha <= 0f) return
-        val time = (now() % 600000) / 1000f
-        Fx.glow(c, a, time, alpha, dp(26f), dp(16f))
-        if (phase == Phase.SCAN || phase == Phase.LOADING) Fx.wash(c, a, time, alpha)
+        // at rest nothing is redrawn
+        if (busy || now() - phaseAt < 1000 || now() - openAt < 1000 || (tabAt != 0L && now() - tabAt < 700)) v.requestFrame()
     }
 
     private fun card(c: Canvas, t: KbTheme, r: RectF, a: Float) {
         v.fill.color = t.key.let { it.alpha(((it ushr 24) * a).toInt()) }
-        c.drawRoundRect(r, dp(18f), dp(18f), v.fill)
-        if (t.glass == 2) v.liquidRim(c, r, dp(18f), false, a)
+        c.drawRoundRect(r, dp(24f), dp(24f), v.fill)
+        v.edge(c, r, dp(24f), a)
     }
 
     private var lastLayout: StaticLayout? = null
@@ -2508,19 +2374,21 @@ internal class GeminiPanel(private val v: KeyboardView) {
             .setLineSpacing(dp(3f), 1f).build()
         lastLayout = sl
         maxScroll = max(0f, sl.height - (r.height() - dp(32f)))
+        val cl = RectF(r.left + dp(8f), r.top + dp(8f), r.right - dp(8f), r.bottom - dp(8f))
+        val lay = if (reveal < 1f) c.saveLayer(cl, null) else c.save()
+        c.clipRect(cl)
         c.save()
-        c.clipRect(r.left + dp(8f), r.top + dp(8f), r.right - dp(8f), r.bottom - dp(8f))
         c.translate(r.left + dp(16f), r.top + dp(16f) - scrollY.coerceIn(0f, maxScroll))
         sl.draw(c)
         c.restore()
-        if (reveal < 1f) { // soft reveal: a fading curtain slides down off the text
-            val y = r.top + r.height() * reveal
-            v.fill.shader = LinearGradient(0f, y - dp(40f), 0f, y + dp(10f), Color.TRANSPARENT, t.key.alpha(255), Shader.TileMode.CLAMP)
-            c.save(); c.clipRect(r.left + dp(2f), r.top, r.right - dp(2f), r.bottom - dp(2f))
-            c.drawRect(r.left, y - dp(40f), r.right, r.bottom, v.fill); c.restore()
-            v.fill.shader = null
+        if (reveal < 1f) {   // the text fades in from the top, line after line
+            val y = r.top + (r.height() + dp(60f)) * reveal
+            mask.shader = LinearGradient(0f, y - dp(60f), 0f, y, Color.BLACK, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            c.drawRect(cl, mask)
         }
+        c.restoreToCount(lay)
     }
+    private val mask = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
     private var maxScroll = 0f
 
     // ---- the four big tiles, each with a tiny looping animation that shows what it does ----
@@ -2566,15 +2434,16 @@ internal class GeminiPanel(private val v: KeyboardView) {
         val iw = tabW[tabPrev] + (tabW[tabSel] - tabW[tabPrev]) * tp
         for (k in tabs.indices) {
             val r = RectF(tabX[k], box.top, tabX[k] + tabW[k], box.top + tabH)
-            v.fill.color = if (pressed == "tab:$k") t.pressed else t.key.let { it.alpha(max(it ushr 24, 90)) }
+            v.fill.color = if (pressed == "tab:$k") t.pressed else t.mod
             c.drawRoundRect(r, tabH / 2, tabH / 2, v.fill)
+            v.edge(c, r, tabH / 2)
             hits += "tab:$k" to r
         }
-        v.fill.color = t.accent
+        v.fill.color = t.sel
         c.drawRoundRect(ix, box.top, ix + iw, box.top + tabH, tabH / 2, tabH / 2, v.fill)
         for (k in tabs.indices) {
             val on = k == tabSel
-            v.text.color = if (on) lerpColor(t.text, t.accentText, tp) else t.text
+            v.text.color = if (on) t.selText else t.text
             c.drawText(tabs[k], tabX[k] + tabW[k] / 2, box.top + tabH / 2 + dp(5.5f), v.text)
         }
         // rows for the chosen tab: glide in from the side you came from
@@ -2598,10 +2467,10 @@ internal class GeminiPanel(private val v: KeyboardView) {
             val rad = min(dp(22f), rh / 2)
             v.fill.color = t.key.let { it.alpha(((max(it ushr 24, 90)) * a).toInt()) }
             c.drawRoundRect(base, rad, rad, v.fill)
-            if (t.glass == 2) v.liquidRim(c, base, rad, false, a)
+            v.edge(c, base, rad, a)
             val isz = rh - dp(14f)
             val ill = RectF(base.left + dp(8f), base.centerY() - isz / 2, base.left + dp(8f) + isz, base.centerY() + isz / 2)
-            illustrate(c, t, when (id) { "quick" -> "translate"; "fullscreen" -> "summary"; else -> id }, ill, a)
+            tileIcon(c, t, id, ill, a)
             v.text.textAlign = Paint.Align.LEFT
             val tx = ill.right + dp(12f); val maxW = base.right - tx - dp(12f)
             v.text.typeface = v.gsfMed; v.text.textSize = dp(16f); v.text.color = t.text.alpha((255 * a).toInt())
@@ -2629,10 +2498,10 @@ internal class GeminiPanel(private val v: KeyboardView) {
             val r = RectF(box.right - bw, y, box.right, y + bh)
             if (r.bottom > box.bottom + dp(2f)) return@forEachIndexed
             c.save(); c.scale(p, p, r.right, r.bottom)
-            v.fill.color = if (pressed == "rep:$i") t.accent else t.accent.alpha(80)
+            v.fill.color = if (pressed == "rep:$i") t.sel else t.key
             c.drawRoundRect(r, dp(20f), dp(20f), v.fill)
-            c.drawRoundRect(r.right - dp(20f), r.bottom - dp(14f), r.right, r.bottom, dp(4f), dp(4f), v.fill)
-            body.color = if (pressed == "rep:$i") t.accentText else t.text
+            v.edge(c, r, dp(20f))
+            body.color = t.text
             c.save(); c.translate(r.left + dp(16f), r.top + dp(11f)); sl.draw(c); c.restore()
             c.restore()
             hits += "rep:$i" to r
@@ -2640,118 +2509,26 @@ internal class GeminiPanel(private val v: KeyboardView) {
         }
     }
 
-    /** Little looping drawings that show what each tile does. */
-    private fun illustrate(c: Canvas, t: KbTheme, id: String, r: RectF, a: Float) {
-        val time = (now() % 100000) / 1000f
-        val f = v.fill
-        f.color = t.mod.let { it.alpha(((max(it ushr 24, 120)) * a).toInt()) }
-        c.drawRoundRect(r, min(dp(14f), r.height() / 2), min(dp(14f), r.height() / 2), f)
-        c.save(); c.clipRect(r)
-        val ac = t.accent
-        val u = r.height() / dp(54f)    // scale the little drawings to the tile size
+    /** Round dark button with a thin white icon; only Gemini's own spark carries colour. */
+    private fun tileIcon(c: Canvas, t: KbTheme, id: String, r: RectF, a: Float) {
+        v.fill.color = t.sel.alpha((150 * a).toInt())
+        val rad = min(r.width(), r.height()) / 2
+        c.drawCircle(r.centerX(), r.centerY(), rad, v.fill)
+        if (id == "write") { v.sparkle(c, r.centerX(), r.centerY(), rad * 1.05f, 0f, a); return }
+        if (id == "ask") { v.icon(c, Ic.SEARCH, r.centerX(), r.centerY(), 21f, t.modText.alpha((255 * a).toInt()), false); return }
+        val st = v.stroke; st.shader = null; st.strokeWidth = dp(1.8f); st.strokeCap = Paint.Cap.ROUND; st.strokeJoin = Paint.Join.ROUND
+        st.color = t.modText.alpha((255 * a).toInt())
+        val p = Path()
+        c.save(); c.translate(r.centerX() - dp(12f), r.centerY() - dp(12f)); c.scale(v.d, v.d); st.strokeWidth = 1.8f
         when (id) {
-            "translate" -> {
-                val words = listOf("Hej", "Hello", "Hola", "Ciao")
-                val k = (time / 1.2f).toInt(); val ph = (time / 1.2f) % 1f
-                val out = ((ph - 0.75f) / 0.25f).coerceIn(0f, 1f)
-                val inn = (ph / 0.2f).coerceIn(0f, 1f)
-                v.text.typeface = v.gsfMed; v.text.textSize = dp(14f)
-                v.text.color = t.text.alpha((255 * a * inn * (1f - out)).toInt())
-                c.drawText(words[k % words.size], r.centerX(), r.centerY() + dp(5f) + (1f - inn) * dp(8f) - out * dp(8f), v.text)
-                // tiny globe swirl
-                v.stroke.color = ac.alpha((200 * a).toInt()); v.stroke.strokeWidth = dp(2f); v.stroke.shader = null
-                c.drawArc(RectF(r).apply { inset(dp(5f), dp(5f)) }, time * 120f % 360f, 80f, false, v.stroke)
-            }
-            "scan" -> {
-                for (i in 0 until 3) {
-                    val y = r.top + dp(14f) + i * dp(12f)
-                    val w = r.width() * (if (i == 2) 0.45f else 0.7f)
-                    val sy = r.top + ((time * 0.9f) % 1f) * r.height()
-                    val lit = y < sy
-                    f.color = (if (lit) ac else t.hint).alpha(((if (lit) 230 else 110) * a).toInt())
-                    c.drawRoundRect(r.left + dp(8f), y, r.left + dp(8f) + w, y + dp(5f), dp(2.5f), dp(2.5f), f)
-                }
-                val sy = r.top + ((time * 0.9f) % 1f) * r.height()
-                f.shader = LinearGradient(0f, sy - dp(10f), 0f, sy + dp(2f), Color.TRANSPARENT, ac.alpha((150 * a).toInt()), Shader.TileMode.CLAMP)
-                c.drawRect(r.left, sy - dp(10f), r.right, sy + dp(2f), f); f.shader = null
-            }
-            "write" -> {
-                val ph = (time / 2.4f) % 1f
-                for (i in 0 until 3) {
-                    val lp = ((ph * 3f - i) ).coerceIn(0f, 1f)
-                    val y = r.top + dp(15f) + i * dp(12f)
-                    val full = r.width() * (if (i == 2) 0.4f else 0.66f)
-                    f.color = t.text.alpha((170 * a).toInt())
-                    c.drawRoundRect(r.left + dp(8f), y, r.left + dp(8f) + full * lp, y + dp(5f), dp(2.5f), dp(2.5f), f)
-                    if (lp in 0.01f..0.99f) v.sparkle(c, r.left + dp(10f) + full * lp, y + dp(2.5f), dp(11f), time * 200f, a)
-                }
-            }
-            "reply" -> {   // three bubbles pop up one after another
-                val ph = (time / 2.4f) % 1f
-                for (i in 0 until 3) {
-                    val k = ((ph * 4f - i * 0.6f)).coerceIn(0f, 1f)
-                    val kk = if (k <= 0f) 0f else { val c1 = 1.6f; val x = k - 1f; 1f + (c1 + 1f) * x * x * x + c1 * x * x }
-                    val bw = r.width() * (if (i == 1) 0.5f else 0.62f); val bh = r.height() * 0.2f
-                    val bx = if (i % 2 == 0) r.left + dp(5f) else r.right - dp(5f) - bw
-                    val by = r.top + r.height() * (0.12f + i * 0.28f)
-                    c.save(); c.scale(kk, kk, bx + bw / 2, by + bh / 2)
-                    f.color = (if (i == 1) ac else t.text).alpha(((if (i == 1) 230 else 150) * a).toInt())
-                    c.drawRoundRect(bx, by, bx + bw, by + bh, bh / 2, bh / 2, f)
-                    c.restore()
-                }
-            }
-            "summary" -> {   // many lines fold into three bullets
-                val ph = (time / 2.6f) % 1f
-                val fold = ((ph - 0.3f) / 0.3f).coerceIn(0f, 1f).let { 1f - (1f - it) * (1f - it) }
-                val n = 5
-                for (i in 0 until n) {
-                    val keep = i < 3
-                    val y0 = r.top + r.height() * (0.18f + i * 0.15f)
-                    val y1 = r.top + r.height() * (0.25f + (if (keep) i else 2) * 0.22f)
-                    val y = y0 + (y1 - y0) * fold
-                    val alpha = if (keep) 1f else 1f - fold
-                    f.color = t.text.alpha((150 * a * alpha).toInt())
-                    val x0 = r.left + dp(8f) * u + (if (keep) fold * dp(7f) * u else 0f)
-                    c.drawRoundRect(x0, y, r.right - dp(8f) * u, y + dp(3.5f) * u, dp(2f), dp(2f), f)
-                    if (keep) { f.color = ac.alpha((255 * a * fold).toInt()); c.drawCircle(r.left + dp(9f) * u, y + dp(1.75f) * u, dp(2.2f) * u, f) }
-                }
-            }
-            "chat" -> {   // a bubble whose word flips language as it travels
-                val ph = (time / 2f) % 1f
-                val x = r.left + r.width() * (0.12f + 0.3f * ph)
-                val bw = r.width() * 0.55f; val bh = r.height() * 0.34f
-                f.color = ac.alpha((220 * a).toInt())
-                c.drawRoundRect(x, r.centerY() - bh / 2, x + bw, r.centerY() + bh / 2, bh / 2, bh / 2, f)
-                v.text.typeface = v.gsfMed; v.text.textSize = dp(10.5f) * u; v.text.color = t.accentText.alpha((255 * a).toInt())
-                c.drawText(if (ph < 0.5f) "hej" else "hi", x + bw / 2, r.centerY() + dp(3.5f) * u, v.text)
-            }
-            "ask" -> {   // a magnifier sweeping with a sparkle
-                val ang = time * 2f
-                val cx = r.centerX() + kotlin.math.cos(ang) * r.width() * 0.16f; val cy = r.centerY() + kotlin.math.sin(ang) * r.height() * 0.12f
-                v.stroke.shader = null; v.stroke.color = t.text.alpha((200 * a).toInt()); v.stroke.strokeWidth = dp(2f) * u
-                c.drawCircle(cx, cy, r.width() * 0.17f, v.stroke)
-                c.drawLine(cx + r.width() * 0.12f, cy + r.width() * 0.12f, cx + r.width() * 0.24f, cy + r.width() * 0.24f, v.stroke)
-                v.sparkle(c, cx, cy, r.width() * 0.16f, time * 90f, a)
-            }
-            "fix" -> {
-                val ph = (time / 2f) % 1f
-                v.text.typeface = v.gsfMed; v.text.textSize = dp(13f)
-                val fixed = ph > 0.5f
-                v.text.color = t.text.alpha((230 * a).toInt())
-                c.drawText(if (fixed) "hej!" else "hje", r.centerX(), r.centerY() + dp(2f), v.text)
-                val tw = v.text.measureText(if (fixed) "hej!" else "hje")
-                if (!fixed) {   // red squiggle
-                    val pth = Path(); var x = r.centerX() - tw / 2; pth.moveTo(x, r.centerY() + dp(8f))
-                    while (x < r.centerX() + tw / 2) { pth.quadTo(x + dp(2f), r.centerY() + dp(5f), x + dp(4f), r.centerY() + dp(8f)); x += dp(4f) }
-                    v.stroke.shader = null; v.stroke.color = 0xFFE5484D.toInt().alpha((230 * a).toInt()); v.stroke.strokeWidth = dp(1.6f)
-                    c.drawPath(pth, v.stroke)
-                } else {
-                    val k = ((ph - 0.5f) / 0.2f).coerceIn(0f, 1f)
-                    v.icon(c, Ic.CHECK, r.centerX(), r.centerY() + dp(16f), 16f * (0.6f + 0.4f * k), 0xFF34C759.toInt().alpha((255 * a * k).toInt()), false)
-                }
-            }
+            "fix" -> { p.moveTo(4f, 7f); p.lineTo(14f, 7f); p.moveTo(4f, 12f); p.lineTo(9f, 12f); p.moveTo(11f, 16f); p.lineTo(14.5f, 19.5f); p.lineTo(21f, 12f) }
+            "reply" -> { p.addRoundRect(RectF(3.5f, 4.5f, 20.5f, 16.5f), 4.5f, 4.5f, Path.Direction.CW); p.moveTo(8f, 16.8f); p.lineTo(8f, 20.5f); p.lineTo(12f, 16.8f); p.moveTo(8f, 10.5f); p.lineTo(16f, 10.5f) }
+            "scan" -> { p.moveTo(4f, 8f); p.lineTo(4f, 4f); p.lineTo(8f, 4f); p.moveTo(16f, 4f); p.lineTo(20f, 4f); p.lineTo(20f, 8f); p.moveTo(20f, 16f); p.lineTo(20f, 20f); p.lineTo(16f, 20f)
+                p.moveTo(8f, 20f); p.lineTo(4f, 20f); p.lineTo(4f, 16f); p.moveTo(8f, 10f); p.lineTo(16f, 10f); p.moveTo(8f, 14f); p.lineTo(13f, 14f) }
+            else -> for (k in 0..2) { val y = 6f + k * 6f; p.moveTo(4.5f, y); p.lineTo(4.6f, y); p.moveTo(9f, y); p.lineTo(if (k == 2) 16f else 20f, y) }
         }
-        c.restore()
+        c.drawPath(p, st); c.restore()
+        st.strokeCap = Paint.Cap.BUTT
     }
 
     private fun chips(c: Canvas, t: KbTheme, box: RectF) {
@@ -2768,7 +2545,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
             v.fill.color = t.mod; c.drawRoundRect(lenTrack, dp(3f), dp(3f), v.fill)
             for (k in 0..4) { val x = lenTrack.left + lenTrack.width() * k / 4f; v.fill.color = t.hint.alpha(120); c.drawCircle(x, lenTrack.centerY(), dp(2.5f), v.fill) }
             val tx = lenTrack.left + lenTrack.width() * (lenLevel + 2f) / 4f
-            v.fill.color = t.accent; c.drawCircle(tx, lenTrack.centerY(), dp(if (lenDrag) 12f else 10f), v.fill)
+            v.fill.color = t.lite; c.drawCircle(tx, lenTrack.centerY(), dp(if (lenDrag) 12f else 10f), v.fill)
             if (abs(lenLevel - Math.round(lenLevel)) > 0.01f && !lenDrag) { lenLevel += (Math.round(lenLevel) - lenLevel) * 0.3f; v.requestFrame() }
             y += dp(34f)
         }
@@ -2780,9 +2557,9 @@ internal class GeminiPanel(private val v: KeyboardView) {
                 val w = v.text.measureText(label) + dp(28f)
                 val r = RectF(x, y, x + w, y + dp(32f))
                 val sel = i == src
-                v.fill.color = if (sel) t.accent else t.mod
+                v.fill.color = if (sel) t.sel else t.mod
                 c.drawRoundRect(r, dp(16f), dp(16f), v.fill)
-                v.text.color = if (sel) t.accentText else t.modText
+                v.text.color = t.modText
                 c.drawText(label, r.centerX(), r.centerY() + dp(4.5f), v.text)
                 hits += "src:$i" to r
                 x += w + dp(8f)
@@ -2804,10 +2581,10 @@ internal class GeminiPanel(private val v: KeyboardView) {
             if (y + chipH > box.bottom) return@forEachIndexed
             val p = ease(((now() - phaseAt - i * 35).toFloat() / 260f).coerceIn(0f, 1f))
             val r = RectF(x, y + (1f - p) * dp(14f), x + w, y + chipH + (1f - p) * dp(14f))
-            v.fill.color = (if (pressed == "a:$id") t.accent else t.mod).let { it.alpha(((it ushr 24) * p).toInt()) }
+            v.fill.color = (if (pressed == "a:$id") t.sel else t.mod).let { it.alpha(((it ushr 24) * p).toInt()) }
             c.drawRoundRect(r, chipH / 2, chipH / 2, v.fill)
-            if (t.glass == 2) v.liquidRim(c, r, chipH / 2, false, p)
-            v.text.color = (if (pressed == "a:$id") t.accentText else t.modText).let { it.alpha(((it ushr 24) * p).toInt()) }
+            v.edge(c, r, chipH / 2, p)
+            v.text.color = t.modText.let { it.alpha(((it ushr 24) * p).toInt()) }
             if (id == "screen" || id == "screentr" || id == "compose") {
                 v.sparkle(c, r.left + dp(18f), r.centerY(), dp(14f), 0f, p)
                 c.drawText(label, r.centerX() + dp(10f), r.centerY() + dp(5f), v.text)
@@ -2838,10 +2615,10 @@ internal class GeminiPanel(private val v: KeyboardView) {
             val r = RectF(x, y, x + cw, y + ch)
             if (r.bottom < box.top + dp(20f) || r.top > box.bottom + dp(6f)) return@forEachIndexed
             val sel = l == last || pressed == "l:$l"
-            v.fill.color = (if (sel) t.accent else t.mod).let { it.alpha(((it ushr 24) * p).toInt()) }
+            v.fill.color = (if (sel) t.sel else t.mod).let { it.alpha(((it ushr 24) * p).toInt()) }
             c.drawRoundRect(r, ch / 2, ch / 2, v.fill)
             v.text.typeface = v.gsfMed; v.text.textSize = dp(13.5f)
-            v.text.color = (if (sel) t.accentText else t.modText).let { it.alpha(((it ushr 24) * p).toInt()) }
+            v.text.color = t.modText.let { it.alpha(((it ushr 24) * p).toInt()) }
             c.drawText(android.text.TextUtils.ellipsize(l, v.text, cw - dp(10f), android.text.TextUtils.TruncateAt.END).toString(), r.centerX(), r.centerY() + dp(4.5f), v.text)
             hits += "l:$l" to r
         }
@@ -2857,6 +2634,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
             v.fill.color = (if (pressed == "b:$id") t.pressed else if (primary) t.accent else t.mod).let { it.alpha(((it ushr 24) * a).toInt()) }
             c.drawRoundRect(b, b.height() / 2, b.height() / 2, v.fill)
             if (pressed == "b:$id") { v.fill.color = if (primary) t.accent else t.mod; c.drawRoundRect(b, b.height() / 2, b.height() / 2, v.fill) }
+            v.edge(c, b, b.height() / 2, a)
             v.text.typeface = v.gsfMed; v.text.textSize = dp(14.5f)
             v.text.color = (if (primary) t.accentText else t.modText).let { it.alpha(((it ushr 24) * a).toInt()) }
             c.drawText(label, b.centerX(), b.centerY() + dp(5f), v.text)

@@ -13,8 +13,8 @@ android {
         applicationId = "se.rob.glastangent"
         minSdk = 31
         targetSdk = 35
-        versionCode = runNumber
-        versionName = "1.0.$runNumber"
+        versionCode = runNumber + 2   // two versions were built by hand
+        versionName = "1.0.${runNumber + 2}"
         ndk { abiFilters += listOf("arm64-v8a") }   // Galaxy S24: keeps ML Kit's native libraries small
     }
 

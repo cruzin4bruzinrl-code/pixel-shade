@@ -2,393 +2,419 @@ package se.rob.glastangent
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import androidx.core.content.res.ResourcesCompat
 
-/** Setup, theme picker with a live glass preview, and options. */
+/**
+ * Settings around the real thing: the keyboard itself lives at the bottom of the screen, every choice
+ * shows on it at once, and the sections sit right above it where the thumb is.
+ */
 class SettingsActivity : Activity() {
-
-    private lateinit var list: LinearLayout
-    private lateinit var preview: KeyboardView
-    private lateinit var blurImg: ImageView
-    private lateinit var status1: TextView
-    private lateinit var status2: TextView
     private val d by lazy { resources.displayMetrics.density }
     private fun dp(v: Float) = (v * d).toInt()
-    private val night get() = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-        android.content.res.Configuration.UI_MODE_NIGHT_YES
-    private val fg get() = if (night) 0xFFE6E1E5.toInt() else 0xFF1C1B1F.toInt()
-    private val fg2 get() = if (night) 0xFFC9C5CA.toInt() else 0xFF49454F.toInt()
-    private val bg get() = if (night) 0xFF141218.toInt() else 0xFFF7F2FA.toInt()
-    private val cardBg get() = if (night) 0xFF211F26.toInt() else Color.WHITE
+    private val t get() = Themes.get(this)
+    private val day by lazy { Themes.isDay(this) }
+    private fun tone(dark: Int, light: Int) = if (day) light else dark
+    private val fg get() = t.text
+    private val fg2 get() = t.hint
+    private val page get() = tone(0xFF0C0D10.toInt(), 0xFFFDFDFE.toInt())
+    private val well get() = tone(0xFF101115.toInt(), 0xFFFFFFFF.toInt())      // fields and choices
+    private val line get() = tone(Color.WHITE.alpha(20), Color.BLACK.alpha(22))
+    private val gsf by lazy { ResourcesCompat.getFont(this, R.font.gsf_regular) }
+    private val gsfMed by lazy { ResourcesCompat.getFont(this, R.font.gsf_medium) }
+
+    private lateinit var body: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var tabs: LinearLayout
+    private lateinit var tabScroll: HorizontalScrollView
+    private lateinit var preview: KeyboardView
+    private var section = 0
+    private var ready = false
+
+    private val sections: List<Pair<String, () -> Unit>> = listOf(
+        "Ljus" to ::lightSection, "Skrivning" to ::typingSection, "Storlek" to ::sizeSection, "En hand" to ::handSection,
+        "Ljud" to ::soundSection, "Gemini" to ::geminiSection, "Urklipp" to ::clipSection)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Pal.refresh(this)
-        actionBar?.hide()
         if (intent?.getBooleanExtra("askShots", false) == true && !Shots.allowed(this)) askShots()
-        window.statusBarColor = bg; window.navigationBarColor = bg
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16f), dp(28f), dp(16f), dp(40f)) }
-        setContentView(ScrollView(this).apply { setBackgroundColor(bg); addView(list) })
+        window.setDecorFitsSystemWindows(false)
+        window.statusBarColor = Color.TRANSPARENT; window.navigationBarColor = Color.TRANSPARENT
+        window.isNavigationBarContrastEnforced = false
 
-        list.addView(label("Glastangent", 32f, fg))
-        Crash.read(this)?.let { log ->
-            list.addView(label("Senaste fel (skicka till Claude):\n$log", 11f, 0xFFE57373.toInt()).apply { setTextIsSelectable(true); setPadding(0, dp(8f), 0, 0) })
-            list.addView(button("Rensa fel") { Crash.clear(this); recreate() })
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(page) }
+        root.addView(label("Glastangent", 30f, fg, true).apply { setPadding(dp(24f), dp(18f), dp(24f), dp(10f)) })
+        body = column().apply { setPadding(dp(14f), dp(4f), dp(14f), dp(18f)) }
+        scroll = ScrollView(this).apply { addView(body); isVerticalScrollBarEnabled = false; isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(dp(22f)) }
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        tabs = LinearLayout(this).apply { setPadding(dp(14f), dp(8f), dp(14f), dp(10f)) }
+        tabScroll = HorizontalScrollView(this).apply { addView(tabs); isHorizontalScrollBarEnabled = false }
+        root.addView(tabScroll)
+        preview = KeyboardView(this, PreviewListener())
+        preview.suggestions = listOf("Hej", "Hejsan", "Hallå")
+        root.addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.setOnApplyWindowInsetsListener { v, ins ->
+            val bars = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            val ime = ins.isVisible(WindowInsets.Type.ime())
+            // a text field is open: the real keyboard takes the preview's place
+            preview.visibility = if (ime) View.GONE else View.VISIBLE
+            preview.navInset = bars.bottom
+            v.setPadding(bars.left, bars.top, bars.right, if (ime) ins.getInsets(WindowInsets.Type.ime()).bottom else 0)
+            ins
         }
-        list.addView(label("Ditt eget tangentbord med glas, delat läge och Gemini.", 14f, fg2).apply { setPadding(0, dp(6f), 0, dp(16f)) })
-
-        card("Kom igång") { c ->
-            status1 = label("", 15f, fg); status2 = label("", 15f, fg)
-            c.addView(row(status1, button("Slå på") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }))
-            c.addView(row(status2, button("Välj") { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }))
-        }
-
-        card("Tema") { c ->
-            c.addView(buildPreview())
-            val group = RadioGroup(this)
-            Themes.names.forEachIndexed { i, n ->
-                group.addView(RadioButton(this).apply {
-                    id = 7000 + i; text = n + "\n" + Themes.hints[i]; textSize = 15f; setTextColor(fg)
-                    setPadding(dp(8f), dp(8f), 0, dp(8f))
-                })
-            }
-            group.check(7000 + Prefs.theme(this))
-            group.setOnCheckedChangeListener { _, id -> Prefs.setTheme(this, id - 7000); refreshPreview() }
-            c.addView(group)
-            c.addView(label("Färger: följer din hemskärmsbakgrund, som på Pixel", 15f, fg).apply { setPadding(0, dp(12f), 0, 0) })
-            val src = RadioGroup(this)
-            listOf("Från bakgrundsbilden (som Pixel)", "Egen färg", "One UI:s färgpalett").forEachIndexed { i, n ->
-                src.addView(RadioButton(this).apply { id = 7300 + i; text = n; setTextColor(fg) })
-            }
-            src.check(7300 + Prefs.colorSource(this))
-            src.setOnCheckedChangeListener { _, id -> Prefs.setColorSource(this, id - 7300); colorsChanged() }
-            src.visibility = View.GONE   // colours always come from the wallpaper
-            c.addView(src)
-            colorStatus = label("", 13f, fg2)
-            c.addView(colorStatus)
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, dp(4f)) }
-            listOf(0xFF4C6EF5, 0xFF2E9E8F, 0xFF3A8F5B, 0xFF7E57C2, 0xFFE0567A, 0xFFD84343, 0xFFE8833A, 0xFFB08D57).forEach { col ->
-                row.addView(View(this).apply {
-                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col.toInt()) }
-                    setOnClickListener { Prefs.setCustomSeed(this@SettingsActivity, col.toInt()); Prefs.setColorSource(this@SettingsActivity, 1); src.check(7301); colorsChanged() }
-                }, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(8f) })
-            }
-
-            backdropStatus = label("", 14f, fg).apply { setPadding(0, dp(10f), 0, 0) }
-            c.addView(backdropStatus)
-            c.addView(button("Slå på riktig oskärpa (Tillgänglighet)") {
-                try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (_: Exception) { }
-            })
-            c.addView(label("One UI suddar inte ut det som ligger bakom tangentbord. Slå på \"Glastangent – glasbakgrund\" under Tillgänglighet → Installerade appar så tar tangentbordet en skärmbild när det öppnas och suddar ut den själv: kraftigt för frosted glass, lätt med ljusbrytning för liquid glass. Tjänsten kan inte läsa text eller knappar.", 13f, fg2))
-            c.addView(label("Glasteman använder Androids riktiga fönsteroskärpa. Är oskärpa avstängd (t.ex. i energisparläge) blir bakgrunden täckande i stället.", 13f, fg2).apply { setPadding(0, dp(8f), 0, 0) })
-        }
-
-        card("Prova") { c ->
-            c.addView(EditText(this).apply { hint = "Skriv något här…"; setTextColor(fg); setHintTextColor(fg2) })
-        }
-
-        card("Gemini") { c ->
-            c.addView(label("Tryck på gnistan i verktygsraden. Gemini läser texten i fältet, din markering eller urklippet och kan förbättra, rätta, korta, översätta, föreslå svar m.m. Knappen Skärmen öppnar Gemini i Android för frågor om det som syns på skärmen.", 14f, fg2))
-            c.addView(label("Din Gemini-nyckel (gratis):", 15f, fg).apply { setPadding(0, dp(12f), 0, 0) })
-            c.addView(EditText(this).apply {
-                setText(Prefs.geminiKey(this@SettingsActivity)); hint = "Klistra in API-nyckeln"
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                setTextColor(fg); setHintTextColor(fg2); isSingleLine = true
-                addTextChangedListener(object : android.text.TextWatcher {
-                    override fun afterTextChanged(e: android.text.Editable?) { Prefs.setGeminiKey(this@SettingsActivity, e?.toString() ?: "") }
-                    override fun beforeTextChanged(a: CharSequence?, b: Int, c2: Int, d2: Int) {}
-                    override fun onTextChanged(a: CharSequence?, b: Int, c2: Int, d2: Int) {}
-                })
-            })
-            c.addView(button("Skaffa gratis nyckel") {
-                try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://aistudio.google.com/apikey"))) } catch (_: Exception) { }
-            })
-            c.addView(label("Modell:", 15f, fg).apply { setPadding(0, dp(10f), 0, 0) })
-            c.addView(EditText(this).apply {
-                setText(Prefs.geminiModel(this@SettingsActivity)); isSingleLine = true; setTextColor(fg)
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                addTextChangedListener(object : android.text.TextWatcher {
-                    override fun afterTextChanged(e: android.text.Editable?) { Prefs.setGeminiModel(this@SettingsActivity, e?.toString() ?: "") }
-                    override fun beforeTextChanged(a: CharSequence?, b: Int, c2: Int, d2: Int) {}
-                    override fun onTextChanged(a: CharSequence?, b: Int, c2: Int, d2: Int) {}
-                })
-            })
-            c.addView(switch("Visa Gemini-knappen", Prefs.geminiButton(this)) { Prefs.setGeminiButton(this, it); preview.showGemini = it })
-            c.addView(label("Integritet: Glastangent använder internet bara när du själv trycker på en Gemini-åtgärd. Då skickas bara den valda texten till Googles Gemini-tjänst. Allt annat du skriver stannar i telefonen. I lösenordsfält visas ingen Gemini-knapp.", 13f, fg2).apply { setPadding(0, dp(8f), 0, 0) })
-        }
-
-        card("Urklipp och verktyg") { c ->
-            c.addView(label("Allt du kopierar sparas som glaskort under urklippsikonen. Tryck för att klistra in, svep åt sidan för att ta bort, håll inne för att fästa. Lösenord och annat som markerats som känsligt sparas aldrig.\n\nHåll inne en ikon i verktygsraden för att ordna, lägga till eller ta bort verktyg.\n\nHåll inne eller dra på mellanslaget: tangentbordet blir en styrplatta och markören glider åt alla håll.", 14f, fg2))
-            c.addView(switch("Spara urklippshistorik", Prefs.clipHistory(this)) { Prefs.setClipHistory(this, it) })
-            c.addView(button(if (Shots.allowed(this)) "✓ Skärmbilder visas i urklipp" else if (Shots.partial(this)) "Visa ALLA skärmbilder (nu bara utvalda)" else "Visa mina skärmbilder i urklipp") {
-                askShots()
-            })
-            Shots.recent(this, 5)
-            c.addView(label("Skärmbilder: " + Shots.diag, 12f, fg2))
-            c.addView(button("Visa tipsen igen") { getSharedPreferences("glas", MODE_PRIVATE).edit().putInt("tipIdx", 0).apply(); Toast.makeText(this, "Tipsen visas nästa gång du öppnar tangentbordet", Toast.LENGTH_SHORT).show() })
-            c.addView(button("Rensa urklippshistorik") { Clips.clearAll(this); Toast.makeText(this, "Rensad", Toast.LENGTH_SHORT).show() })
-        }
-
-        card("Rullande rader") { c ->
-            c.addView(label("Bokstäverna sitter på en trumma i 3D. Bara två rader vänds mot dig, så tangentbordet blir en rad lägre och allt hamnar närmare tummen. Svep upp eller ner på bokstäverna för att vrida trumman.", 14f, fg2))
-            c.addView(switch("Rullande rader på", Prefs.rollRows(this)) { Prefs.setRollRows(this, it); preview.requestLayout(); refreshPreview() })
-            c.addView(switch("Smart rullning (vrider sig själv mot nästa troliga bokstav)", Prefs.smartRoll(this)) { Prefs.setSmartRoll(this, it) })
-        }
-
-        card("Magnetzon och dropp") { c ->
-            c.addView(label("Magnetzon: tangentbordet känner av vilken tumme du skriver med. Tangenterna långt bort glider mjukt närmare och de nära blir lite större. Med två tummar händer inget.\n\nDropp: dra nedåt i verktygsraden så sjunker hela tangentbordet ner mot tummen som en droppe. Dra upp eller tryck i den tomma ytan för att lyfta tillbaka det.", 14f, fg2))
-            c.addView(label("Hand", 15f, fg).apply { setPadding(0, dp(10f), 0, 0) })
-            val hg2 = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-            listOf("Automatisk", "Höger", "Vänster", "Av").forEachIndexed { i, n -> hg2.addView(RadioButton(this).apply { id = 7500 + i; text = n; setTextColor(fg) }) }
-            hg2.check(7500 + Prefs.magnetHand(this))
-            hg2.setOnCheckedChangeListener { _, id -> Prefs.setMagnetHand(this, id - 7500); preview.invalidate() }
-            c.addView(HorizontalScrollView(this).apply { addView(hg2) })
-            c.addView(label("Styrka", 15f, fg).apply { setPadding(0, dp(8f), 0, 0) })
-            c.addView(SeekBar(this).apply {
-                max = 100; progress = (Prefs.magnetStrength(this@SettingsActivity) * 100).toInt()
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) { Prefs.setMagnetStrength(this@SettingsActivity, p / 100f); preview.invalidate() } }
-                    override fun onStartTrackingTouch(sb: SeekBar) {}
-                    override fun onStopTrackingTouch(sb: SeekBar) {}
-                })
-            })
-            c.addView(button("Lär om vilken hand") { Prefs.setHandOffsets(this, 0f, 0f); Toast.makeText(this, "Nollställd", Toast.LENGTH_SHORT).show() })
-        }
-
-        card("Enhandsläge") { c ->
-            c.addView(label("Tryck på handen i tangentbordets verktygsrad. Tangentbordet krymper och dockar mot sidan där din tumme är. Pilen flyttar det till andra sidan, och du drar i kanten för att ändra bredden. Fyrkanten gör det fullbrett igen.", 14f, fg2))
-            c.addView(switch("Enhandsläge på", Prefs.oneHand(this)) { Prefs.setOneHand(this, it); recreate() })
-            val sideGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-            listOf("Vänster hand", "Höger hand").forEachIndexed { i, n -> sideGroup.addView(RadioButton(this).apply { id = 7400 + i; text = n; setTextColor(fg) }) }
-            sideGroup.check(if (Prefs.oneSide(this) >= 0.5f) 7401 else 7400)
-            sideGroup.setOnCheckedChangeListener { _, id -> Prefs.setOneSide(this, if (id == 7401) 1f else 0f); recreate() }
-            c.addView(sideGroup)
-        }
-
-        card("Tumbåge (test)") { c ->
-            c.addView(switch("Aktivera gesten", Prefs.arcGesture(this)) { Prefs.setArcGesture(this, it); preview.setArc(Prefs.arc(this)) })
-            c.addView(label("Lägg båda tummarna på tangentbordet och dra isär: raderna böjer sig mjukt som ett leende och följer tummarnas naturliga båge, så att mitten kommer närmare. Tangenterna behåller sin storlek. Dra ihop för att släta ut.", 14f, fg2))
-            c.addView(label("Böjning", 15f, fg).apply { setPadding(0, dp(10f), 0, 0) })
-            c.addView(SeekBar(this).apply {
-                max = 100; progress = (Prefs.arc(this@SettingsActivity) * 100).toInt()
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
-                        if (fromUser) { Prefs.setArc(this@SettingsActivity, p / 100f); preview.setArc(p / 100f) }
-                    }
-                    override fun onStartTrackingTouch(sb: SeekBar) {}
-                    override fun onStopTrackingTouch(sb: SeekBar) {}
-                })
-            })
-        }
-
-        card("Inställningar") { c ->
-            c.addView(switch("Sifferrad överst", Prefs.numberRow(this)) { Prefs.setNumberRow(this, it); refreshPreview() })
-            c.addView(switch("Ordförslag", Prefs.suggest(this)) { Prefs.setSuggest(this, it) })
-            c.addView(switch("Autokorrigering (backsteg ångrar)", Prefs.autocorrect(this)) { Prefs.setAutocorrect(this, it) })
-            c.addView(switch("Smart träffsäkerhet (lär sig hur du trycker)", Prefs.precision(this)) { Prefs.setPrecision(this, it) })
-            c.addView(button("Nollställ inlärd träffpunkt") { Prefs.setBias(this, 0f, 0.05f); Toast.makeText(this, "Nollställd", Toast.LENGTH_SHORT).show() })
-            c.addView(switch("Förstora tangent vid tryck", Prefs.popup(this)) { Prefs.setPopup(this, it) })
-            c.addView(switch("Vibration vid tangenttryck", Prefs.haptic(this)) { Prefs.setHaptic(this, it) })
-            c.addView(switch("Ljud vid tangenttryck", Prefs.sound(this)) { Prefs.setSound(this, it); if (it) Sounds.play(this, Sounds.KEY) })
-            c.addView(label("Ljud", 15f, fg).apply { setPadding(0, dp(8f), 0, 0) })
-            val sg = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-            Sounds.styles.forEachIndexed { i, n -> sg.addView(RadioButton(this).apply { id = 7200 + i; text = n; setTextColor(fg) }) }
-            sg.check(7200 + Prefs.soundStyle(this))
-            sg.setOnCheckedChangeListener { _, id -> Prefs.setSoundStyle(this, id - 7200); Sounds.play(this, Sounds.KEY)
-                postDelayedSafe(140) { Sounds.play(this, Sounds.SPACE) } }
-            c.addView(HorizontalScrollView(this).apply { addView(sg) })
-            c.addView(label("Ljudvolym", 15f, fg).apply { setPadding(0, dp(8f), 0, 0) })
-            c.addView(SeekBar(this).apply {
-                max = 100; progress = Prefs.soundVolume(this@SettingsActivity)
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) Prefs.setSoundVolume(this@SettingsActivity, p) }
-                    override fun onStartTrackingTouch(sb: SeekBar) {}
-                    override fun onStopTrackingTouch(sb: SeekBar) { Sounds.play(this@SettingsActivity, Sounds.KEY) }
-                })
-            })
-            c.addView(label("Tips: högtalaren i tangentbordets verktygsrad öppnar volym och ljudval direkt medan du skriver.", 13f, fg2))
-            c.addView(label("Ljudet följer telefonens läge: tyst eller vibration ger inget ljud.", 13f, fg2))
-            c.addView(label("Tangenthöjd", 15f, fg).apply { setPadding(0, dp(12f), 0, 0) })
-            val hg = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-            listOf("Låg", "Normal", "Hög").forEachIndexed { i, n ->
-                hg.addView(RadioButton(this).apply { id = 7100 + i; text = n; setTextColor(fg) })
-            }
-            hg.check(7100 + Prefs.height(this))
-            hg.setOnCheckedChangeListener { _, id -> Prefs.setHeight(this, id - 7100); preview.reloadSize(); preview.requestLayout(); refreshPreview() }
-            c.addView(hg)
-            c.addView(button("Glöm inlärda ord") { Dict.get(this).clearLearned(); Toast.makeText(this, "Inlärda ord borttagna", Toast.LENGTH_SHORT).show() }
-                .apply { (layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(12f) })
-        }
-
-        list.addView(label("Tips: dra isär tangentbordet med två tummar för att dela det. Håll inne mellanslag för att byta tangentbord, dra på mellanslag för att flytta markören, håll inne en bokstav för accenter och siffror. Paletten i verktygsraden byter tema direkt.", 13f, fg2)
-            .apply { setPadding(dp(4f), dp(8f), dp(4f), 0) })
+        setContentView(root)
+        val bars = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (day) bars else 0, bars)
+        ready = true
+        section = savedInstanceState?.getInt("section") ?: 0
+        show(section, false)
+        root.post { preview.playEnter() }
     }
 
-    private lateinit var colorStatus: TextView
-    private var backdropStatus: TextView? = null
-
-    private fun colorsChanged() {
-        Pal.refresh(this)
-        val hex = Pal.shown?.let { String.format("#%06X", it and 0xFFFFFF) } ?: "—"
-        if (::colorStatus.isInitialized) colorStatus.text = if (Pal.status.startsWith("Från")) "${Pal.status} · $hex" else "${Pal.status} · $hex" + "\n" + Pal.homeDiag(this) + (if (Pal.lastCandidates.isNotEmpty()) "\nBakgrundens färger: " + Pal.lastCandidates.joinToString(" ") { String.format("#%06X", it and 0xFFFFFF) } else "\nBakgrunden rapporterade inga färger")
-        refreshPreview()
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
-        super.onActivityResult(req, res, data)
-        if (req != 42 || res != RESULT_OK) return
-        val uri = data?.data ?: return
-        val bmp = try { contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 8 }) } } catch (_: Exception) { null }
-        val seed = bmp?.let { Pal.seedFromBitmap(it) }
-        if (seed == null) { Toast.makeText(this, "Kunde inte läsa bilden", Toast.LENGTH_SHORT).show(); return }
-        Prefs.setCustomSeed(this, seed); Prefs.setColorSource(this, 1); recreate()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        val imm = getSystemService(InputMethodManager::class.java)
-        val mine = imm.enabledInputMethodList.any { it.packageName == packageName }
-        val def = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.startsWith(packageName) == true
-        status1.text = (if (mine) "✓ " else "1. ") + "Slå på Glastangent"
-        status2.text = (if (def) "✓ " else "2. ") + "Använd som tangentbord"
-        colorsChanged()
-        backdropStatus?.text = if (Backdrop.available()) "✓ Riktig oskärpa är på" else "Riktig oskärpa är av"
-    }
-
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putInt("section", section) }
+    override fun onResume() { super.onResume(); if (ready) { Pal.refresh(this); refreshPreview(); show(section, false) } }
+    private var setupKey = ""
+    /** The keyboard picker is a dialog on top: check again when it closes. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) onResume()
+        if (hasFocus && ready && setupKey != setupState()) show(section, false)
+    }
+    private fun enabled() = getSystemService(InputMethodManager::class.java).enabledInputMethodList.any { it.packageName == packageName }
+    private fun chosen() = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.startsWith(packageName) == true
+    private fun setupState() = "${enabled()}${chosen()}${Backdrop.available()}"
+
+    private fun show(i: Int, animate: Boolean = true) {
+        val dir = if (i >= section) 1f else -1f
+        val same = i == section
+        section = i; setupKey = setupState()
+        val y = scroll.scrollY
+        tabs.removeAllViews()
+        sections.forEachIndexed { k, (name, _) ->
+            tabs.addView(pill(name, if (k == i) t.sel else tone(0xFF1B1C21.toInt(), 0xFFF0F2F6.toInt()), if (k == i) t.selText else fg2) { it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); show(k) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44f)).apply { marginEnd = dp(8f) })
+        }
+        body.removeAllViews()
+        setup()
+        sections[i].second()
+        if (animate) {
+            tabs.post { tabs.getChildAt(i)?.let { tabScroll.smoothScrollTo(it.left - (tabScroll.width - it.width) / 2, 0) } }
+            scroll.scrollTo(0, 0)
+            for (k in 0 until body.childCount) body.getChildAt(k).apply {
+                alpha = 0f; translationX = dir * dp(36f)
+                animate().alpha(1f).translationX(0f).setStartDelay(k * 35L).setDuration(380)
+                    .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0.9f, 0.3f, 1f)).start()
+            }
+            lit()
+        } else if (same) scroll.post { scroll.scrollTo(0, y) }
     }
 
-    // ---- preview: colourful "app" behind, blurred under the keyboard like the real window blur ----
-    private val sample: Bitmap by lazy {
-        val w = 540; val h = 700
-        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
-            val c = Canvas(b)
-            c.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), 0xFF5B8DEF.toInt(), 0xFFE96FB0.toInt(), Shader.TileMode.CLAMP) })
-            val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            listOf(Triple(120f, 380f, 0xFFFFD166.toInt()), Triple(420f, 470f, 0xFF06D6A0.toInt()), Triple(260f, 610f, 0xFFFF6B6B.toInt()),
-                Triple(80f, 640f, 0xFF8338EC.toInt()), Triple(470f, 650f, 0xFFFFFFFF.toInt())).forEach { (x, y, col) ->
-                p.color = col; c.drawCircle(x, y, 70f, p)
+    /** Only while something is missing: switch the keyboard on, then choose it. */
+    private fun setup() {
+        Crash.read(this)?.let { log ->
+            card { c ->
+                c.addView(label("Senaste felet", 16f, fg, true))
+                c.addView(label(log.take(1500), 11f, fg2).apply { setTextIsSelectable(true); setPadding(0, dp(6f), 0, dp(10f)) })
+                c.addView(button("Rensa") { Crash.clear(this); show(section, false) })
             }
-            p.color = Color.WHITE; p.textSize = 40f; p.typeface = Typeface.DEFAULT_BOLD
-            c.drawText("Hej! Så här ser", 40f, 110f, p); c.drawText("glaset ut 👋", 40f, 160f, p)
+        }
+        if (enabled() && chosen()) return
+        card { c ->
+            val on = enabled()
+            c.addView(label(if (on) "Välj Glastangent" else "Slå på Glastangent", 18f, fg, true))
+            c.addView(label(if (on) "Sista steget: gör det till ditt tangentbord." else "Slå på det i listan och kom sedan tillbaka hit.", 14f, fg2).apply { setPadding(0, dp(4f), 0, dp(12f)) })
+            c.addView(button(if (on) "Välj" else "Slå på", true) {
+                if (on) getSystemService(InputMethodManager::class.java).showInputMethodPicker() else startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+            })
         }
     }
 
-    private fun buildPreview(): View {
-        val frame = FrameLayout(this)
-        frame.clipToOutline = true
-        frame.outlineProvider = object : android.view.ViewOutlineProvider() {
-            override fun getOutline(v: View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, 24f * d)
+    // ---- sections ------------------------------------------------------------------------------
+    private fun lightSection() {
+        card { c ->
+            c.addView(label("Ljus under fingrarna", 16f, fg, true))
+            c.addView(slider(100, (Prefs.light(this) * 100).toInt()) { p, _ -> Prefs.setLight(this, p / 100f); preview.light.strength = p / 100f; glint() })
+            c.addView(label("Dra till noll om du vill skriva helt utan ljus.", 13f, fg2))
         }
-        frame.addView(ImageView(this).apply { setImageBitmap(sample); scaleType = ImageView.ScaleType.CENTER_CROP },
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val kbBox = FrameLayout(this).apply { clipChildren = true }
-        blurImg = ImageView(this).apply { setImageBitmap(sample); scaleType = ImageView.ScaleType.CENTER_CROP }
-        kbBox.addView(blurImg, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        preview = KeyboardView(this, object : KeyboardView.Listener {
-            override fun onText(s: String) { if (preview.shift == 1) preview.shift = 0 }
-            override fun onDelete() {}
-            override fun onEnter() {}
-            override fun onSpace() {}
-            override fun onCursor(steps: Int) {}
-            override fun onSuggestion(s: String) {}
-            override fun onEmoji(s: String) {}
-            override fun onPaste() {}
-            override fun onSettings() {}
-            override fun onCycleTheme() { Prefs.setTheme(this@SettingsActivity, (Prefs.theme(this@SettingsActivity) + 1) % Themes.names.size); recreate() }
-            override fun onHide() {}
-            override fun onPickIme() {}
-            override fun onModeChanged() {}
-            override fun feedback(strong: Boolean) {}
-            override fun sound(kind: Int) = Sounds.play(this@SettingsActivity, kind)
-            override fun onGemini() { preview.openGemini(listOf("Exempel" to "hej! vill du ses imorgon kanske vid sex, jag kan ta med fika")) }
-            override fun geminiRun(action: Gemini.Action, text: String) { Gemini.run(this@SettingsActivity, action, text) { r, e -> preview.geminiResult(r, e) } }
-            override fun geminiApply(text: String, replace: Boolean, source: Int) {}
-            override fun geminiCopy(text: String) {}
-            override fun geminiScreen() {}
-            override fun geminiTranslateScreen(lang: String) {
-                startActivity(Intent(this@SettingsActivity, ScreenTranslateActivity::class.java).putExtra("lang", lang))
+        card { c ->
+            c.addView(label("Utseende", 16f, fg, true))
+            c.addView(choice(listOf("Auto", "Ljust", "Mörkt"), Prefs.appearance(this)) { Prefs.setAppearance(this, it); recreate() })
+            c.addView(label("Auto följer telefonens ljusa och mörka läge.", 13f, fg2).apply { setPadding(0, dp(10f), 0, 0) })
+        }
+        card { c ->
+            c.addView(label("Ljusets färg", 16f, fg, true))
+            c.addView(choice(listOf("Geminiblått", "Från hemskärmen"), if (Prefs.lightFromWall(this)) 1 else 0) {
+                Prefs.setLightFromWall(this, it == 1); Pal.refresh(this); refreshPreview(); lit(); show(section, false)
+            })
+            if (Prefs.lightFromWall(this)) c.addView(label(Pal.status + "\n" + Pal.homeDiag(this), 12.5f, fg2).apply { setPadding(0, dp(10f), 0, 0) })
+        }
+        screenCard()
+    }
+
+    private fun typingSection() {
+        card { c ->
+            c.addView(toggle("Ordförslag", null, Prefs.suggest(this)) { Prefs.setSuggest(this, it) })
+            c.addView(toggle("Rätta automatiskt", "Backsteg ångrar rättningen", Prefs.autocorrect(this)) { Prefs.setAutocorrect(this, it) })
+            c.addView(toggle("Lär sig hur du trycker", "Flyttar träffytan efter din tumme", Prefs.precision(this)) { Prefs.setPrecision(this, it) })
+            c.addView(toggle("Sifferrad överst", null, Prefs.numberRow(this)) { Prefs.setNumberRow(this, it); refreshPreview() })
+            c.addView(toggle("Förstora bokstaven", "Visar den i en droppe ovanför tummen", Prefs.popup(this)) { Prefs.setPopup(this, it); refreshPreview() })
+            c.addView(toggle("Vibrera vid tryck", null, Prefs.haptic(this)) { Prefs.setHaptic(this, it) })
+        }
+        card { c ->
+            c.addView(label("Prova på riktigt", 16f, fg, true))
+            c.addView(field("Skriv något här…", ""))
+        }
+        card { c ->
+            c.addView(label("Börja om", 16f, fg, true).apply { setPadding(0, 0, 0, dp(10f)) })
+            c.addView(wrap(button("Glöm inlärda ord") { Dict.get(this).clearLearned(); toast("Inlärda ord borttagna") },
+                button("Nollställ träffytan") { Prefs.setBias(this, 0f, 0.05f); toast("Nollställd") },
+                button("Visa tipsen igen") { sp().edit().putInt("tipIdx", 0).apply(); toast("Tipsen visas nästa gång du öppnar tangentbordet") }))
+        }
+        card { c ->
+            c.addView(label("Bra att kunna", 16f, fg, true))
+            c.addView(label("Håll på eller dra på mellanslaget för att flytta markören åt alla håll. Håll på en bokstav för accenter och siffror. Håll på en ikon i verktygsraden för att ordna raden.", 14f, fg2).apply { setPadding(0, dp(6f), 0, 0) })
+        }
+    }
+
+    private fun sizeSection() {
+        card { c ->
+            c.addView(label("Höjd och luft", 16f, fg, true))
+            c.addView(slider(100, (Prefs.kbSize(this) * 100).toInt()) { p, done -> Prefs.setKbSize(this, p / 100f); preview.reloadSize(); if (done) lit() })
+            c.addView(ends("Kompakt", "Luftigt"))
+        }
+        card { c ->
+            c.addView(toggle("Rullande rader", "Två bokstavsrader i taget. Svep upp eller ner för att vrida.", Prefs.rollRows(this)) { Prefs.setRollRows(this, it); preview.requestLayout(); refreshPreview(); show(section, false) })
+            if (Prefs.rollRows(this)) c.addView(toggle("Vrid själv", "Mot nästa troliga bokstav", Prefs.smartRoll(this)) { Prefs.setSmartRoll(this, it) })
+        }
+        card { c ->
+            c.addView(toggle("Tumbåge", "Raderna böjer sig efter tummens svep", Prefs.arcGesture(this)) { Prefs.setArcGesture(this, it); preview.setArc(Prefs.arc(this)); show(section, false) })
+            if (Prefs.arcGesture(this)) c.addView(slider(100, (Prefs.arc(this) * 100).toInt()) { p, _ -> Prefs.setArc(this, p / 100f); preview.setArc(p / 100f) })
+        }
+    }
+
+    private fun handSection() {
+        card { c ->
+            c.addView(toggle("Enhandsläge", "Tangentbordet dockar mot tummen. Dra i kanten för bredd.", Prefs.oneHand(this)) { Prefs.setOneHand(this, it); recreate() })
+            if (Prefs.oneHand(this)) c.addView(choice(listOf("Vänster", "Höger"), if (Prefs.oneSide(this) >= 0.5f) 1 else 0) { Prefs.setOneSide(this, it.toFloat()); recreate() })
+        }
+        card { c ->
+            c.addView(label("Magnetzon", 16f, fg, true))
+            c.addView(label("Tangenter långt bort glider närmare tummen du skriver med.", 14f, fg2).apply { setPadding(0, dp(4f), 0, 0) })
+            c.addView(choice(listOf("Auto", "Höger", "Vänster", "Av"), Prefs.magnetHand(this)) { Prefs.setMagnetHand(this, it); preview.invalidate(); show(section, false) })
+            if (Prefs.magnetHand(this) != 3) {
+                c.addView(slider(100, (Prefs.magnetStrength(this) * 100).toInt()) { p, _ -> Prefs.setMagnetStrength(this, p / 100f); preview.invalidate() })
+                c.addView(ends("Svag", "Stark"))
             }
-        })
-        preview.drawBg = true
-        preview.suggestions = listOf("Hej", "Hejsan", "Hallå")
-        kbBox.addView(preview, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        frame.addView(kbBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { topMargin = dp(110f) })
-        frame.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12f) }
-        return frame
+            if (Prefs.magnetHand(this) == 0) c.addView(button("Lär om vilken hand") { Prefs.setHandOffsets(this, 0f, 0f); toast("Nollställd") }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(10f) })
+        }
+    }
+
+    private fun soundSection() {
+        card { c ->
+            c.addView(toggle("Ljud vid tryck", "Följer telefonens ljudläge", Prefs.sound(this)) { Prefs.setSound(this, it); if (it) Sounds.play(this, Sounds.KEY); show(section, false) })
+            if (Prefs.sound(this)) {
+                c.addView(chips(Sounds.styles.toList(), Prefs.soundStyle(this)) { Prefs.setSoundStyle(this, it); Sounds.play(this, Sounds.KEY); body.postDelayed({ Sounds.play(this, Sounds.SPACE) }, 140); show(section, false) })
+                c.addView(slider(100, Prefs.soundVolume(this)) { p, done -> Prefs.setSoundVolume(this, p); if (done) Sounds.play(this, Sounds.KEY) })
+                c.addView(ends("Tyst", "Högt"))
+            }
+        }
+    }
+
+    private fun geminiSection() {
+        card { c ->
+            c.addView(toggle("Visa Gemini-knappen", "Döljs alltid i lösenordsfält", Prefs.geminiButton(this)) { Prefs.setGeminiButton(this, it); preview.showGemini = it })
+            c.addView(label("Din Gemini-nyckel", 16f, fg, true).apply { setPadding(0, dp(14f), 0, 0) })
+            c.addView(field("Klistra in nyckeln", Prefs.geminiKey(this), true) { Prefs.setGeminiKey(this, it) })
+            c.addView(button("Skaffa gratis nyckel") { open(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://aistudio.google.com/apikey"))) }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(10f) })
+            c.addView(label("Modell", 16f, fg, true).apply { setPadding(0, dp(16f), 0, 0) })
+            c.addView(field("gemini-flash-lite-latest", Prefs.geminiModel(this), true) { Prefs.setGeminiModel(this, it) })
+        }
+        screenCard()
+        card { c -> c.addView(label("Texten skickas till Google bara när du själv trycker på en Gemini-åtgärd. Allt annat du skriver stannar i telefonen.", 13.5f, fg2)) }
+    }
+
+    private fun clipSection() {
+        card { c ->
+            c.addView(toggle("Spara det du kopierar", "Lösenord och känsligt sparas aldrig", Prefs.clipHistory(this)) { Prefs.setClipHistory(this, it) })
+            c.addView(label("Tryck på ett kort för att klistra in, svep bort det, eller håll på det för att fästa.", 14f, fg2).apply { setPadding(0, dp(6f), 0, dp(12f)) })
+            c.addView(wrap(button(if (Shots.allowed(this)) "Skärmbilder visas" else "Visa skärmbilder") { if (!Shots.allowed(this)) askShots() },
+                button("Rensa urklipp") { Clips.clearAll(this); toast("Rensat") }))
+            if (!Shots.allowed(this)) { Shots.recent(this, 5); c.addView(label(Shots.diag, 12f, fg2).apply { setPadding(0, dp(8f), 0, 0) }) }
+        }
+    }
+
+    /** One switch in Android's settings that screen reading and the home screen's colour both need. */
+    private fun screenCard() = card { c ->
+        val on = Backdrop.available()
+        c.addView(label(if (on) "Läs skärmen är på" else "Läs skärmen", 16f, fg, true))
+        c.addView(label("Behövs för svarsförslag, översättning av skärmen och ljus från hemskärmen. Tar en bild när du ber om det, och en liten bild av hemskärmen för färgen. Inget sparas.", 14f, fg2).apply { setPadding(0, dp(4f), 0, if (on) 0 else dp(12f)) })
+        if (!on) c.addView(button("Slå på i Tillgänglighet") { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+    }
+
+    // ---- the live keyboard ---------------------------------------------------------------------
+    private inner class PreviewListener : KeyboardView.Listener {
+        override fun onText(s: String) { if (preview.shift == 1) preview.shift = 0 }
+        override fun onDelete() {}
+        override fun onEnter() {}
+        override fun onSpace() {}
+        override fun onCursor(steps: Int) {}
+        override fun onSuggestion(s: String) {}
+        override fun onEmoji(s: String) {}
+        override fun onPaste() {}
+        override fun onSettings() {}
+        override fun onCycleLight() { Prefs.setLightFromWall(this@SettingsActivity, !Prefs.lightFromWall(this@SettingsActivity)); refreshPreview(); lit(); show(section, false) }
+        override fun onHide() { preview.playEnter() }
+        override fun onPickIme() {}
+        override fun onModeChanged() {}
+        override fun feedback(strong: Boolean) { if (Prefs.haptic(this@SettingsActivity)) preview.performHapticFeedback(if (strong) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.KEYBOARD_TAP) }
+        override fun sound(kind: Int) = Sounds.play(this@SettingsActivity, kind)
+        override fun onGemini() { preview.openGemini(listOf("Exempel" to "hej! vill du ses imorgon kanske vid sex, jag kan ta med fika")) }
+        override fun geminiRun(action: Gemini.Action, text: String) { Gemini.run(this@SettingsActivity, action, text) { r, e -> preview.geminiResult(r, e) } }
+        override fun geminiScreenTask(kind: String) { preview.geminiResult(null, "Öppna tangentbordet i en annan app för att läsa skärmen.") }
+        override fun geminiApply(text: String, replace: Boolean, source: Int) {}
+        override fun geminiCopy(text: String) {}
+        override fun geminiScreen() {}
+        override fun geminiTranslateScreen(lang: String) { startActivity(Intent(this@SettingsActivity, ScreenTranslateActivity::class.java).putExtra("lang", lang)) }
     }
 
     private fun refreshPreview() {
-        if (!::preview.isInitialized) return
-        val t = Themes.get(this, Prefs.theme(this), true)
         preview.theme = t
-        preview.showPopups = Prefs.popup(this)
-        preview.relayout(); preview.requestLayout()
-        val r = t.blurDp * d
-        blurImg.setRenderEffect(if (r > 0) RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP) else null)
-        blurImg.visibility = if (t.glass > 0) View.VISIBLE else View.INVISIBLE
-        // the blurred copy must line up with the sharp picture above: shift it up by the visible part
-        blurImg.post {
-            val frameH = (blurImg.parent.parent as View).height
-            val boxH = (blurImg.parent as View).height
-            blurImg.translationY = 0f
-            blurImg.layoutParams = (blurImg.layoutParams as FrameLayout.LayoutParams).apply { height = frameH; topMargin = -(frameH - boxH) }
+        preview.showPopups = Prefs.popup(this); preview.showGemini = Prefs.geminiButton(this)
+        preview.reloadSize()
+    }
+    /** A changed setting answers with light in the keyboard below. */
+    private fun lit() { preview.light.flare(0.8f, 1200); preview.invalidate() }
+    private fun glint() { preview.light.tap(preview.width * 0.5f, preview.height * 0.5f, 90f * d); preview.invalidate() }
+
+    // ---- small UI pieces -----------------------------------------------------------------------
+    private fun sp() = getSharedPreferences("glas", MODE_PRIVATE)
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+    private fun open(i: Intent) { try { startActivity(i) } catch (_: Exception) { } }
+    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    private fun label(s: String, size: Float, col: Int, bold: Boolean = false) = TextView(this).apply {
+        text = s; textSize = size; setTextColor(col); typeface = if (bold) gsfMed else gsf; setLineSpacing(0f, 1.08f)
+    }
+
+    private fun glass(top: Int, bottom: Int, r: Float) = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)).apply {
+        cornerRadius = r * d; setStroke(max1(d), line)
+    }
+    private fun max1(v: Float) = v.toInt().coerceAtLeast(1)
+
+    private fun card(fillIn: (LinearLayout) -> Unit) {
+        val c = column().apply { setPadding(dp(18f), dp(16f), dp(18f), dp(16f)); background = glass(tone(0xFF1E1F24.toInt(), 0xFFF3F5F9.toInt()), tone(0xFF16171B.toInt(), 0xFFEDF1F7.toInt()), 26f) }
+        fillIn(c)
+        body.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10f) })
+    }
+
+    private fun pill(s: String, fill: Int, col: Int, onClick: (View) -> Unit) = label(s, 14.5f, col, true).apply {
+        gravity = Gravity.CENTER; setPadding(dp(18f), 0, dp(18f), 0); maxLines = 1
+        val base = GradientDrawable().apply { setColor(fill); cornerRadius = 24f * d; setStroke(max1(d), line) }
+        background = RippleDrawable(ColorStateList.valueOf(tone(Color.WHITE.alpha(40), Color.BLACK.alpha(28))), LayerDrawable(arrayOf(base)), base)
+        setOnClickListener(onClick)
+    }
+
+    private fun button(s: String, main: Boolean = false, onClick: () -> Unit) =
+        pill(s, if (main) t.accent else tone(0xFF2A2B31.toInt(), Color.WHITE), if (main) t.accentText else fg) { it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); onClick() }
+            .apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46f)) }
+
+    /** Buttons under each other, so long Swedish labels never get cut. */
+    private fun wrap(vararg v: View) = column().apply { v.forEachIndexed { i, b -> if (i > 0) (b.layoutParams as LinearLayout.LayoutParams).topMargin = dp(8f); addView(b) } }
+
+    private fun choice(items: List<String>, sel: Int, onPick: (Int) -> Unit): View {
+        val box = LinearLayout(this).apply {
+            setPadding(dp(4f), dp(4f), dp(4f), dp(4f)); background = GradientDrawable().apply { setColor(well); cornerRadius = 26f * d; setStroke(max1(d), line) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52f)).apply { topMargin = dp(12f) }
+        }
+        items.forEachIndexed { i, s ->
+            box.addView(label(s, if (items.size > 4) 12.5f else 14f, if (i == sel) t.selText else fg2, true).apply {
+                gravity = Gravity.CENTER; maxLines = 1
+                if (i == sel) background = GradientDrawable().apply { setColor(t.sel); cornerRadius = 22f * d }
+                setOnClickListener { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); onPick(i) }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, if (items.size > 3) s.length + 4f else 1f))
+        }
+        return box
+    }
+
+    /** Many choices: a row to swipe through, opened at the one you have. */
+    private fun chips(items: List<String>, sel: Int, onPick: (Int) -> Unit): View {
+        val line = LinearLayout(this)
+        items.forEachIndexed { i, s ->
+            line.addView(pill(s, if (i == sel) t.sel else well, if (i == sel) t.selText else fg2) { it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); onPick(i) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46f)).apply { marginEnd = dp(8f) })
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; addView(line); isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(dp(20f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12f) }
+            post { line.getChildAt(sel)?.let { scrollTo(it.left - (width - it.width) / 2, 0) } }
         }
     }
 
-    private fun postDelayedSafe(ms: Long, f: () -> Unit) = list.postDelayed({ f() }, ms)
+    private fun slider(maxV: Int, value: Int, onChange: (Int, Boolean) -> Unit) = SeekBar(this).apply {
+        max = maxV; progress = value; splitTrack = false
+        progressTintList = ColorStateList.valueOf(t.lite); thumbTintList = ColorStateList.valueOf(t.lite)
+        progressBackgroundTintList = ColorStateList.valueOf(tone(Color.WHITE.alpha(90), Color.BLACK.alpha(90)))
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48f)).apply { topMargin = dp(6f) }
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) onChange(p, false) }
+            override fun onStartTrackingTouch(sb: SeekBar) {}
+            override fun onStopTrackingTouch(sb: SeekBar) { onChange(sb.progress, true) }
+        })
+    }
+    private fun ends(a: String, b: String) = LinearLayout(this).apply {
+        addView(label(a, 13f, fg2), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)); addView(label(b, 13f, fg2))
+        setPadding(dp(14f), 0, dp(14f), 0)
+    }
 
-    // ---- small UI helpers ----------------------------------------------------------------------
-    private fun label(s: String, sp: Float, col: Int) = TextView(this).apply { text = s; textSize = sp; setTextColor(col) }
-
-    private fun card(title: String, body: (LinearLayout) -> Unit) {
-        val c = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
-            background = GradientDrawable().apply { setColor(cardBg); cornerRadius = 24f * d }
+    private fun toggle(title: String, sub: String?, on: Boolean, cb: (Boolean) -> Unit) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(54f)
+        val words = column().apply { addView(label(title, 16f, fg, true)); if (sub != null) addView(label(sub, 13.5f, fg2)) }
+        addView(words, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(14f) })
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        val sw = Switch(this@SettingsActivity).apply {
+            isChecked = on; contentDescription = title
+            thumbTintList = ColorStateList(states, intArrayOf(tone(Color.WHITE, t.lite), tone(0xFFB9BBC2.toInt(), Color.WHITE)))
+            trackTintList = ColorStateList(states, intArrayOf(t.lite, tone(0xFF6A6C74.toInt(), 0xFF8E929B.toInt())))
+            setOnCheckedChangeListener { v, k -> v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); cb(k) }
         }
-        c.addView(label(title, 18f, fg).apply { setPadding(0, 0, 0, dp(10f)) })
-        body(c)
-        list.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12f) })
+        addView(sw)
+        setOnClickListener { sw.toggle() }
     }
 
-    private fun button(s: String, onClick: () -> Unit) = Button(this).apply {
-        text = s; isAllCaps = false; setOnClickListener { onClick() }
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-    }
-
-    private fun row(left: View, right: View) = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(right)
-    }
-
-    private fun switch(s: String, on: Boolean, cb: (Boolean) -> Unit) = Switch(this).apply {
-        text = s; isChecked = on; textSize = 15f; setTextColor(fg)
-        setPadding(0, dp(8f), 0, dp(8f))
-        setOnCheckedChangeListener { _, v -> cb(v) }
+    private fun field(hintText: String, value: String, plain: Boolean = false, onChange: (String) -> Unit = {}) = EditText(this).apply {
+        hint = hintText; setText(value); setTextColor(fg); setHintTextColor(fg2); textSize = 15.5f; typeface = gsf
+        background = GradientDrawable().apply { setColor(well); cornerRadius = 24f * d; setStroke(max1(d), line) }
+        setPadding(dp(18f), dp(13f), dp(18f), dp(13f))
+        if (plain) { inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD; isSingleLine = true }
+        else inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        typeface = gsf   // Android switches to a monospace face for this input type
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f) }
+        addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(e: android.text.Editable?) = onChange(e?.toString() ?: "")
+            override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, n: Int) {}
+            override fun onTextChanged(a: CharSequence?, b: Int, c: Int, n: Int) {}
+        })
     }
 
     /** Asks for all photos; if Android only offers "selected", open the app's permission page instead. */
     private fun askShots() {
-        if (Shots.partial(this) || (shouldShowRequestPermissionRationale(android.Manifest.permission.READ_MEDIA_IMAGES).not() &&
-                getSharedPreferences("glas", MODE_PRIVATE).getBoolean("askedShots", false))) {
+        if (Shots.partial(this) || (shouldShowRequestPermissionRationale(android.Manifest.permission.READ_MEDIA_IMAGES).not() && sp().getBoolean("askedShots", false))) {
             Toast.makeText(this, "Behörigheter → Foton och videor → Tillåt alla", Toast.LENGTH_LONG).show()
-            startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                android.net.Uri.fromParts("package", packageName, null)))
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)))
         } else {
-            getSharedPreferences("glas", MODE_PRIVATE).edit().putBoolean("askedShots", true).apply()
+            sp().edit().putBoolean("askedShots", true).apply()
             requestPermissions(arrayOf(android.Manifest.permission.READ_MEDIA_IMAGES), 77)
         }
     }

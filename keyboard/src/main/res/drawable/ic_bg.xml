@@ -1,1 +1,8 @@
-<shape xmlns:android="http://schemas.android.com/apk/res/android"><gradient android:startColor="#8EC5FC" android:endColor="#E0C3FC" android:angle="315"/></shape>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z"><aapt:attr name="android:fillColor">
+        <gradient android:startX="54" android:startY="0" android:endX="54" android:endY="108" android:startColor="#26272C" android:endColor="#131418"/></aapt:attr></path>
+    <path android:pathData="M0,0h108v108h-108z"><aapt:attr name="android:fillColor">
+        <gradient android:type="radial" android:centerX="54" android:centerY="100" android:gradientRadius="58">
+            <item android:offset="0" android:color="#FFAAE8FF"/><item android:offset="0.32" android:color="#D94C93FA"/><item android:offset="0.66" android:color="#661E4FB8"/><item android:offset="1" android:color="#001E4FB8"/>
+        </gradient></aapt:attr></path>
+</vector>

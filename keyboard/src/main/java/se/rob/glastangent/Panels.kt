@@ -15,7 +15,7 @@ import kotlin.math.sin
 /** Toolbar tools that can be ordered, added and removed. */
 object Tools {
     val all = listOf("gem", "tr", "mood", "clip", "vol", "pal", "set", "hand", "kbd")
-    val names = mapOf("gem" to "Gemini", "tr" to "Översätt", "mood" to "Emoji", "clip" to "Urklipp", "vol" to "Ljud", "pal" to "Tema",
+    val names = mapOf("gem" to "Gemini", "tr" to "Översätt", "mood" to "Emoji", "clip" to "Urklipp", "vol" to "Ljud", "pal" to "Ljusfärg",
         "set" to "Inställningar", "hand" to "Enhand", "kbd" to "Byt tangentbord")
 }
 
@@ -85,9 +85,9 @@ internal class ClipPanel(private val v: KeyboardView) {
         val cw = v.text.measureText("Rensa") + dp(28f)
         val clear = RectF(close.left - cw - dp(4f), dp(8f), close.left - dp(4f), h - dp(8f))
         headerHits += "close" to close; headerHits += "clear" to clear
-        v.fill.color = if (headerPressed == "clear") t.accent else t.mod
+        v.fill.color = if (headerPressed == "clear") t.sel else t.mod
         c.drawRoundRect(clear, clear.height() / 2, clear.height() / 2, v.fill)
-        v.text.color = if (headerPressed == "clear") t.accentText else t.modText
+        v.text.color = t.modText
         c.drawText("Rensa", clear.centerX(), clear.centerY() + dp(5f), v.text)
         if (headerPressed == "close") { v.fill.color = t.pressed; c.drawCircle(close.centerX(), close.centerY(), dp(19f), v.fill) }
         v.icon(c, Ic.CLOSE, close.centerX(), close.centerY(), 22f, t.modText, false)
@@ -126,12 +126,12 @@ internal class ClipPanel(private val v: KeyboardView) {
             colY[col] += cd.h + gap
         }
         contentH = max(colY[0], colY[1])
-        cards.removeAll { it.outAt != 0L && prog(it.outAt, 340) >= 1f }
+        cards.removeAll { it.outAt != 0L && now() > it.outAt && prog(it.outAt, 340) >= 1f }
         c.save(); c.clipRect(a.left - dp(4f), a.top, a.right + dp(4f), a.bottom)
         if (!Shots.allowed(v.context)) {   // one tap to let the history show all your screenshots
             val br = RectF(a.left, a.top + dp(4f) - scroll, a.right, a.top + dp(48f) - scroll)
             headerHits += "perm" to br
-            v.fill.color = t.accent.alpha(60); c.drawRoundRect(br, dp(22f), dp(22f), v.fill)
+            v.fill.color = t.mod; c.drawRoundRect(br, dp(22f), dp(22f), v.fill)
             v.text.typeface = v.gsfMed; v.text.textSize = dp(14f); v.text.color = t.text
             c.drawText(if (Shots.partial(v.context)) "Visa alla skärmbilder – välj \"Tillåt alla\"" else "Visa mina skärmbilder här – tryck för att tillåta",
                 br.centerX(), br.centerY() + dp(5f), v.text)
@@ -170,14 +170,10 @@ internal class ClipPanel(private val v: KeyboardView) {
             v.fill.color = keep
             c.drawRoundRect(r, rad, rad, v.fill)
             if (cd.press > 0.01f) { v.fill.color = t.pressed.alpha(((t.pressed ushr 24) * cd.press).toInt()); c.drawRoundRect(r, rad, rad, v.fill) }
-            if (t.glass == 2) v.liquidRim(c, r, rad, false, alpha)
-            if (cd.clip.pinned) { // living colour edge on pinned cards
-                val ang = (now() % 4000) / 4000f * 360f
-                val sg = SweepGradient(r.centerX(), r.centerY(), intArrayOf(0xFF4285F4.toInt(), 0xFF9B72CB.toInt(), 0xFFD96570.toInt(), 0xFFF2A93B.toInt(), 0xFF4285F4.toInt()), null)
-                sg.setLocalMatrix(Matrix().apply { setRotate(ang, r.centerX(), r.centerY()) })
-                v.stroke.shader = sg; v.stroke.strokeWidth = dp(2f); v.stroke.alpha = (255 * alpha).toInt()
+            v.edge(c, r, rad, alpha)
+            if (cd.clip.pinned) {
+                v.stroke.shader = null; v.stroke.strokeWidth = dp(1.6f); v.stroke.color = t.lite.alpha((200 * alpha).toInt())
                 c.drawRoundRect(RectF(r).apply { inset(dp(1f), dp(1f)) }, rad, rad, v.stroke)
-                v.stroke.shader = null; v.stroke.alpha = 255
             }
             val uri = cd.clip.uri
             if (uri != null) {
@@ -201,12 +197,13 @@ internal class ClipPanel(private val v: KeyboardView) {
             v.text.color = t.hint.alpha((((t.hint ushr 24) and 255) * alpha).toInt())
             c.drawText((if (uri != null) "Skärmbild · " else "") + Clips.ago(cd.clip.time), r.left + dp(14f), r.bottom - dp(9f), v.text)
             v.text.textAlign = Paint.Align.CENTER
-            if (cd.clip.pinned) v.icon(c, Ic.PIN, r.right - dp(18f), r.bottom - dp(17f), 16f, t.accent.alpha((255 * alpha).toInt()), true)
+            if (cd.clip.pinned) v.icon(c, Ic.PIN, r.right - dp(18f), r.bottom - dp(17f), 16f, t.lite.alpha((255 * alpha).toInt()), true)
             c.restore()
         }
         c.restore()
-        // soft fades at the top and bottom edge of the scroll area
-        v.requestFrame()
+        val moving = now() - openAt < 1100 || abs(vel) > 0.01f || scroll < -0.5f || scroll > maxS + 0.5f || cards.any { cd ->
+            abs(cd.tx - cd.x) > 0.4f || abs(cd.ty - cd.y) > 0.4f || (cd.press > 0.01f && cd.press < 0.99f) || cd.outAt != 0L || cd.flyAt != 0L || (cd.bounceAt != 0L && prog(cd.bounceAt, 420) < 1f) }
+        if (moving) v.requestFrame() else lastFrame = 0L
     }
 
     fun touch(e: MotionEvent) {
@@ -314,12 +311,12 @@ internal class ToolsPanel(private val v: KeyboardView) {
             val wig = if (id == dragId) 0f else sin((now() + i * 137) / 90.0).toFloat() * 3f
             c.save(); c.rotate(wig, cx, h / 2)
             val r = RectF(cx - dp(21f), h / 2 - dp(19f), cx + dp(21f), h / 2 + dp(19f))
-            v.fill.color = if (id == dragId) t.accent.alpha(120) else t.mod
-            c.drawRoundRect(r, dp(14f), dp(14f), v.fill)
+            v.fill.color = if (id == dragId) t.sel else t.mod
+            c.drawRoundRect(r, dp(19f), dp(19f), v.fill); v.edge(c, r, dp(19f))
             v.toolIcon(c, id, cx, h / 2, 1f)
             // remove badge
             val b = RectF(r.right - dp(10f), r.top - dp(4f), r.right + dp(6f), r.top + dp(12f))
-            v.fill.color = 0xFFE5484D.toInt(); c.drawOval(b, v.fill)
+            v.fill.color = 0xFF8C2F28.toInt(); c.drawOval(b, v.fill)
             v.icon(c, Ic.REMOVE, b.centerX(), b.centerY(), 13f, Color.WHITE, false)
             c.restore()
             hits += "s:$id" to r
@@ -350,15 +347,15 @@ internal class ToolsPanel(private val v: KeyboardView) {
             if (x + w > v.width - v.side) { x = v.side + dp(8f); y += ch + dp(10f) }
             val p = ease(((now() - openAt - i * 40).toFloat() / 300f).coerceIn(0f, 1f))
             val r = RectF(x, y + (1f - p) * dp(12f), x + w, y + ch + (1f - p) * dp(12f))
-            v.fill.color = (if (pressed == "a:$id") t.accent else t.key).let { it.alpha(((it ushr 24) * p).toInt()) }
+            v.fill.color = (if (pressed == "a:$id") t.sel else t.key).let { it.alpha(((it ushr 24) * p).toInt()) }
             c.drawRoundRect(r, ch / 2, ch / 2, v.fill)
-            if (t.glass == 2) v.liquidRim(c, r, ch / 2, false, p)
+            v.edge(c, r, ch / 2, p)
             v.toolIcon(c, id, r.left + dp(24f), r.centerY(), p)
             v.text.typeface = v.gsfMed; v.text.textSize = dp(14f)
             v.text.color = t.text.alpha((255 * p).toInt())
             v.text.textAlign = Paint.Align.LEFT
             c.drawText(name, r.left + dp(44f), r.centerY() + dp(5f), v.text)
-            v.icon(c, Ic.ADD, r.right - dp(18f), r.centerY(), 18f, t.accent.alpha((255 * p).toInt()), false)
+            v.icon(c, Ic.ADD, r.right - dp(18f), r.centerY(), 18f, t.lite.alpha((255 * p).toInt()), false)
             v.text.textAlign = Paint.Align.CENTER
             hits += "a:$id" to r
             x += w + dp(8f)
