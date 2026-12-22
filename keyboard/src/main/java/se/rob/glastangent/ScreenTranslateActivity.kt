@@ -145,7 +145,12 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
     private var foundAt = 0L
     private var tr: List<String>? = null
     private var trAt = 0L
+    private var workAt = 0L
+    private var restAt = 0L
+    private var busyFrom = 0f
+    private var busyNow = 0f
     private var working = false
+        set(v) { if (field != v) { field = v; if (v) workAt = now() else { restAt = now(); busyFrom = busyNow } } }
     private var statusText = ""
     private var error: String? = null
     private var lang = ""
@@ -174,6 +179,7 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
     fun setFound(f: List<Local.Found>) { found = f; foundAt = now(); bgCols.clear(); if (copyMode) working = false; invalidate() }
     fun startTranslating(l: String) { lang = l; tr = null; error = null; working = true; layouts.clear(); langOpen = false; statusText = "Översätter till ${l.lowercase()}…"; invalidate() }
     fun setTranslations(t: List<String>) { tr = t; trAt = now(); working = false; layouts.clear(); invalidate() }
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); Raster.forget() }
     fun fail(e: String) { error = e; working = false; invalidate() }
     fun playOut(then: () -> Unit) { outAt = now(); invalidate(); postDelayed(then, 260) }
 
@@ -199,18 +205,31 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
         val card = cardRect(w, h)
         val rad = dp(34f) * k
         val clip = Path().apply { addRoundRect(card, rad, rad, Path.Direction.CW) }
+        // Gemini at work: the picture dims, its edge melts and waves of light pass; then it sharpens again
+        val moving = Raster.moves()
+        val busy = if (working) Raster.smooth(prog(workAt, 550)) else busyFrom * (1f - Raster.smooth(prog(restAt, 400)))
+        busyNow = busy
+        var front = 0f; var energy = 0f
+        if (workAt != 0L && moving) {
+            val el = now() - workAt; val n = el / Raster.CYCLE; val ms = el % Raster.CYCLE
+            if (working || n * Raster.CYCLE + workAt <= restAt) { front = Raster.front(ms, n % 2 == 1L); energy = Raster.energy(ms) * k }
+        }
+        val since = now() - shotAt
+        val open = if (outAt != 0L) Raster.bloom(now() - outAt, true) else if (since < Raster.OPEN) Raster.bloom(since, false) else 0f
+        val done = if (!working && restAt != 0L && error == null) (now() - restAt) / 1400f else 1f
+        val flash = if (done >= 1f) 0f else Raster.smooth(done / 0.16f) * (1f - Raster.smooth((done - 0.16f) / 0.84f))
+        Raster.picture(c, b, card, rad, d, w, h, time() % 600f, busy * k, 1f - 0.34f * busy * k, front, energy, if (moving) open else 0f, max(flash, 0.45f * busy) * k)
         c.save(); c.clipPath(clip)
-        c.drawBitmap(b, null, card, null)
         val sx = card.width() / b.width; val sy = card.height() / b.height
         val m = Matrix().apply { setScale(sx, sy); postTranslate(card.left, card.top) }
         drawBlocks(c, b, m)
-        if (working) Fx.wash(c, card, time(), k)
         c.restore()
-
-        val glowA = k * (if (working) 1f else 0.35f + 0.65f * (1f - ease(prog(trAt, 900))))
-        Fx.glow(c, RectF(card).apply { inset(-dp(2f), -dp(2f)) }, time(), glowA, rad + dp(2f), dp(30f))
+        Light.error?.let { Crash.log(context, "shader", it); Light.error = null }
         drawBar(c, w, h, k)
-        postInvalidateOnAnimation()
+        // at rest nothing is redrawn
+        val last = maxOf(shotAt, restAt, outAt).let { maxOf(it, origAt, langAt) }
+        val t1 = maxOf(maxOf(last, selAt.values.maxOrNull() ?: 0L) + 1500L, maxOf(foundAt, trAt) + 900L + 28L * found.size)
+        if (working || now() < t1) postInvalidateOnAnimation()
     }
 
     private fun mapRect(m: Matrix, r: Rect) = RectF(r).also { m.mapRect(it) }
@@ -222,17 +241,14 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
         val origP = if (showOriginal) ease(prog(origAt, 260)) else 1f - ease(prog(origAt, 260))
         found.forEachIndexed { i, f ->
             val r = mapRect(m, f.box).apply { inset(-dp(3f), -dp(2f)) }
-            // 1) read: each block lights up in turn with a soft travelling shimmer
+            // 1) read: each block lights up in turn
             val appear = ease(((now() - foundAt - i * 22).toFloat() / 380f).coerceIn(0f, 1f))
             val revealed = if (trList != null) ease(((now() - trAt - i * 28).toFloat() / 420f).coerceIn(0f, 1f)) else 0f
             val shimmerA = appear * (1f - revealed)
             if (shimmerA > 0.01f) {
-                val x = ((time() * 0.9f + i * 0.13f) % 1.6f - 0.3f)
-                fill.shader = LinearGradient(r.left + (x - 0.35f) * r.width(), 0f, r.left + x * r.width(), 0f,
-                    intArrayOf(0x22FFFFFF, 0x66FFFFFF, 0x22FFFFFF), null, Shader.TileMode.CLAMP)
-                fill.alpha = (255 * shimmerA).toInt()
+                fill.color = Color.WHITE.alpha((26 * shimmerA).toInt())
                 c.drawRoundRect(r, dp(8f), dp(8f), fill)
-                fill.shader = null; fill.alpha = 255
+                fill.alpha = 255
                 stroke.strokeWidth = dp(1.2f); stroke.color = Color.WHITE; stroke.alpha = (120 * shimmerA).toInt()
                 c.drawRoundRect(r, dp(8f), dp(8f), stroke); stroke.alpha = 255
             }
@@ -321,9 +337,12 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
         val barH = dp(64f)
         val top = h - barH - dp(26f) + (1f - k) * dp(40f)
         val bar = RectF(dp(14f), top, w - dp(14f), top + barH)
-        fill.color = 0xF0202024.toInt(); fill.alpha = (240 * k).toInt()
-        c.drawRoundRect(bar, barH / 2, barH / 2, fill); fill.alpha = 255
-        val spin = if (working) (time() * 120f) % 360f else 0f
+        fill.color = Color.BLACK
+        fill.shader = LinearGradient(0f, bar.top, 0f, bar.bottom, 0xFF1E1F24.toInt().alpha((246 * k).toInt()), 0xFF131418.toInt().alpha((246 * k).toInt()), Shader.TileMode.CLAMP)
+        c.drawRoundRect(bar, barH / 2, barH / 2, fill); fill.shader = null
+        stroke.color = Color.WHITE.alpha((22 * k).toInt()); stroke.strokeWidth = dp(1f)
+        c.drawRoundRect(bar, barH / 2, barH / 2, stroke)
+        val spin = if (working && Raster.moves()) (time() * 120f) % 360f else 0f
         sparkle(c, bar.left + dp(32f), bar.centerY(), dp(22f), spin)
         val btnW = dp(46f); val btns = if (copyMode) listOf("all", "copy", "close") else listOf("lang", "orig", "copy", "close")
         val btnLeft = bar.right - dp(6f) - btnW * btns.size
@@ -346,14 +365,15 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
             val pw = tp.measureText(label) + dp(62f)
             val pr = RectF(w / 2 - pw / 2, bar.top - dp(62f), w / 2 + pw / 2, bar.top - dp(14f))
             c.save(); c.scale(p, p, pr.centerX(), pr.bottom)
-            fill.color = if (pressed == "reply") 0xFF8AB4F8.toInt() else 0xFFD3E3FD.toInt()
+            fill.color = if (pressed == "reply") 0xFF3E68D6.toInt() else 0xFF2B55C4.toInt()   // the one main button
             c.drawRoundRect(pr, pr.height() / 2, pr.height() / 2, fill)
-            // a little speech bubble that wiggles
-            val bx = pr.left + dp(26f); val by = pr.centerY() + kotlin.math.sin(time() * 4f) * dp(1.5f)
-            fill.color = 0xFF0B57D0.toInt()
-            c.drawRoundRect(RectF(bx - dp(10f), by - dp(8f), bx + dp(10f), by + dp(6f)), dp(6f), dp(6f), fill)
-            c.drawCircle(bx - dp(6f), by + dp(7f), dp(3f), fill)
-            tp.color = 0xFF041E49.toInt(); tp.alpha = 255; tp.textAlign = Paint.Align.LEFT
+            val bx = pr.left + dp(26f); val by = pr.centerY()
+            stroke.color = Color.WHITE; stroke.strokeWidth = dp(1.8f); stroke.strokeJoin = Paint.Join.ROUND
+            c.drawPath(Path().apply {
+                addRoundRect(RectF(bx - dp(9f), by - dp(8f), bx + dp(9f), by + dp(5f)), dp(4.5f), dp(4.5f), Path.Direction.CW)
+                moveTo(bx - dp(4.5f), by + dp(5f)); lineTo(bx - dp(4.5f), by + dp(9f)); lineTo(bx, by + dp(5f))
+            }, stroke)
+            tp.color = Color.WHITE; tp.alpha = 255; tp.textAlign = Paint.Align.LEFT
             c.drawText(label, pr.left + dp(46f), pr.centerY() + dp(5.5f), tp)
             c.restore()
             hits += "reply" to pr
@@ -363,7 +383,7 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
     }
 
     private fun icon(c: Canvas, id: String, cx: Float, cy: Float, a: Float) {
-        stroke.color = Color.WHITE; stroke.alpha = (255 * a).toInt(); stroke.strokeWidth = dp(2f)
+        stroke.color = Color.WHITE; stroke.alpha = (255 * a).toInt(); stroke.strokeWidth = dp(1.8f)
         when (id) {
             "lang" -> { tp.textAlign = Paint.Align.CENTER; tp.textSize = dp(14f); c.drawText("文A", cx, cy + dp(5f), tp); tp.textAlign = Paint.Align.LEFT }
             "all" -> { tp.textAlign = Paint.Align.CENTER; tp.textSize = dp(13f); c.drawText("Allt", cx, cy + dp(5f), tp); tp.textAlign = Paint.Align.LEFT }
@@ -384,7 +404,7 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
         val sheet = RectF(dp(14f), bottom - sheetH, w - dp(14f), bottom)
         c.save()
         c.scale(0.94f + 0.06f * p, 0.94f + 0.06f * p, sheet.centerX(), sheet.bottom)
-        fill.color = 0xF4202024.toInt(); fill.alpha = (244 * p.coerceAtMost(1f)).toInt()
+        fill.color = 0xFF1A1B20.toInt(); fill.alpha = (248 * p.coerceAtMost(1f)).toInt()
         c.drawRoundRect(sheet, dp(28f), dp(28f), fill); fill.alpha = 255
         val cw = (sheet.width() - dp(24f) - gap * (cols - 1)) / cols
         Gemini.common.forEachIndexed { i, l ->
@@ -392,9 +412,9 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
             val r = RectF(sheet.left + dp(12f) + (i % cols) * (cw + gap), sheet.top + dp(8f) + (i / cols) * (ch + gap) + (1f - ip) * dp(8f), 0f, 0f)
             r.right = r.left + cw; r.bottom = r.top + ch
             val sel = l == lang
-            fill.color = if (sel) 0xFFA8C7FA.toInt() else 0x1FFFFFFF; fill.alpha = ((if (sel) 255 else 31) * ip).toInt()
+            fill.color = if (sel) 0xFF45474F.toInt() else 0x1FFFFFFF; fill.alpha = ((if (sel) 255 else 31) * ip).toInt()
             c.drawRoundRect(r, ch / 2, ch / 2, fill); fill.alpha = 255
-            tp.typeface = gsfMed; tp.textSize = dp(14f); tp.color = if (sel) 0xFF062E6F.toInt() else Color.WHITE; tp.alpha = (255 * ip).toInt()
+            tp.typeface = gsfMed; tp.textSize = dp(14f); tp.color = Color.WHITE; tp.alpha = (255 * ip).toInt()
             tp.textAlign = Paint.Align.CENTER; c.drawText(l, r.centerX(), r.centerY() + dp(5f), tp); tp.textAlign = Paint.Align.LEFT
             hits += "l:$l" to r
         }
@@ -411,6 +431,7 @@ class TranslateView(private val act: ScreenTranslateActivity) : View(act) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        invalidate()
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pressed = hits.lastOrNull { it.second.contains(e.x, e.y) }?.first

@@ -449,7 +449,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     private var enterAt = 0L
     private var exitAt = 0L
     fun playEnter() {
-        enterAt = now(); exitAt = 0L; light.flare(0.8f, 1150); invalidate()
+        enterAt = now(); exitAt = 0L; enterBloom = true; light.flare(0.8f, 1150); invalidate()
         for (ms in longArrayOf(60, 160, 320, 520, 760)) postDelayed({ invalidate() }, ms)
     }
 
@@ -607,7 +607,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             else -> 0f
         }
     }
-    internal fun edge(c: Canvas, r: RectF, rad: Float, a: Float = 1f) = light.edge(c, r, rad, a)
+    /** Finishes a glass shape: the raster on it, then its hairline. Call after the fill and before the text. */
+    internal fun edge(c: Canvas, r: RectF, rad: Float, a: Float = 1f) { light.dots(c, r, rad, a); light.edge(c, r, rad, a) }
 
     override fun onDraw(c: Canvas) {
         try { drawAll(c) } catch (e: Throwable) {
@@ -617,6 +618,30 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     }
 
     internal fun topRadius() = dp(28f)
+
+    // ---- what just opened: its edge lights up in the raster -----------------------------------
+    private var enterBloom = false
+    private var cardBloom = false
+    private var composeBloom = false
+    private var panelWas = false
+    /** The panel's glass, in sheet pixels. */
+    internal fun panelBox() = RectF(side + dp(8f), cardH() + keysTop + dp(4f), width - side - dp(8f), cardH() + keysTop + keysH - dp(10f))
+    private fun lightUp(sheetH: Float) {
+        val before = panelWas; panelWas = panelMode()
+        if (mode != Mode.GEMINI) light.stopWork()
+        if (enterBloom && width > 0) {   // the bottom runs out below the screen, so only the top and the sides light up
+            enterBloom = false
+            light.bloom(RectF(0f, 0f, width.toFloat(), sheetH + dp(90f)), topRadius(), 0.8f, 26f)
+        } else if (panelWas != before) {
+            light.bloom(panelBox(), dp(24f), closing = !panelWas)
+            if (panelWas) light.flare(1f, 1200)
+        }
+        if (cardBloom) {
+            cardBloom = false
+            if (transItems != null) light.bloom(RectF(side + dp(4f), gripH, width - side - dp(4f), cardH()), dp(20f), 0.9f)
+        }
+        animating = animating || light.lively
+    }
     private val topPath = Path()
 
     private fun drawAll(c: Canvas) {
@@ -641,6 +666,10 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         if (light.step()) animating = true
         val sheetH = height - off
         light.drawSheet(c, t, width.toFloat(), sheetH)
+        lightUp(sheetH)
+        light.prepareDots(t, 0f)
+        light.dots(c, tmp.apply { set(0f, 0f, width.toFloat(), sheetH) }, 0f)
+        light.prepareDots(t, cardH())
         light.prepareRim(t, width.toFloat(), sheetH, 0f)
         light.edge(c, topPath, 1f)
         Light.error?.let { Crash.log(context, "shader", it); Light.error = null }
@@ -673,7 +702,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             // the keys melt away under the opening panel, the panel rises in
             val mp0 = if (oldKeys.isEmpty() || now() - modeAt > 500) 1f else ease(prog(modeAt, 260))
             if (mp0 < 1f) { animating = true; for (kr in oldKeys) drawKey(c, kr, 0f, (1f - mp0) * (1f - exitP), dp(10f) * mp0) } else oldKeys = emptyList()
-            c.save(); c.translate(0f, (1f - mp0) * dp(16f))
+            c.save(); val gs = 0.95f + 0.05f * mp0; c.scale(gs, gs, width / 2f, keysTop + keysH / 2)   // the glass grows from its middle
             withAlpha(c, mp0 * (1f - exitP)) {
                 when (mode) { Mode.GEMINI -> gem.draw(c, t, 1f); Mode.CLIP -> clip.draw(c, t); else -> tools.draw(c, t) }
             }
@@ -711,7 +740,6 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         }
         c.restore()
         if (dropped) drawDropHandle(c)
-        light.drawBits(c)
         c.restoreToCount(topClip)
         c.restoreToCount(offSave)
         if (presses.values.any { !(it.down && prog(it.t0, 60) >= 1f) && !(!it.down && prog(it.t0, 200) >= 1f) }) animating = true
@@ -794,6 +822,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             c.drawRoundRect(r, rad, rad, fill)
             fill.shader = null
         }
+        light.dots(c, r, rad, alpha)
         light.edge(c, r, rad, alpha)
         drawLabel(c, k, r, alpha * labelFade)
         c.restore()
@@ -896,11 +925,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             stripSlots += "t:gem" to RectF(kbL, 0f, g.right + dp(3f), h)
             val on = pressedSlot == "t:gem"
             fill.color = if (on) t.sel else t.mod
-            c.drawOval(g, fill); light.edge(c, g, bs / 2, 1f)
+            c.drawOval(g, fill); light.dots(c, g, bs / 2); light.edge(c, g, bs / 2, 1f)
             sparkle(c, g.centerX(), g.centerY(), dp(if (on) 19f else 22f))
         }
         val f = RectF(fieldL, stripPad, fieldR, h - stripPad)
-        fill.color = t.field; c.drawRoundRect(f, bs / 2, bs / 2, fill)
+        fill.color = t.field; c.drawRoundRect(f, bs / 2, bs / 2, fill); light.dots(c, f, bs / 2)
         light.edge(c, f, bs / 2, 1f)
     }
 
@@ -1114,7 +1143,8 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         val pill = RectF(close.right + dp(2f), stripPad, send.left - dp(7f), h - stripPad)
         stripSlots += "c:close" to close; stripSlots += "c:send" to send
         icon(c, Ic.CLOSE, close.centerX(), close.centerY(), 20f, t.modText, false)
-        fill.color = t.field; c.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, fill)
+        if (composeBloom) { composeBloom = false; animating = true; light.bloom(RectF(pill).apply { offset(0f, cardH()) }, pill.height() / 2, 0.9f, 10f) }
+        fill.color = t.field; c.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, fill); light.dots(c, pill, pill.height() / 2)
         light.edge(c, pill, pill.height() / 2, 1f)
         removeCallbacks(blink); postDelayed(blink, 500)   // only the caret blinks
         sparkle(c, pill.left + dp(18f), pill.centerY(), dp(16f), 0f)
@@ -1465,7 +1495,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
     // ---- Översätt: their latest messages, translated, in a card right above the keyboard ----
     /** null = no card; empty = reading the chat. Pairs are (original, translated). */
     var transItems: List<Pair<String, String>>? = null
-        set(v) { val was = field; field = v; if ((was == null) != (v == null)) { transAt = now(); requestLayout() } else if (v != null && was != null && was.isEmpty() && v.isNotEmpty()) { transAt = now(); requestLayout() }; invalidate() }
+        set(v) { val was = field; field = v; if ((was == null) != (v == null)) { cardBloom = v != null; transAt = now(); requestLayout() } else if (v != null && was != null && was.isEmpty() && v.isNotEmpty()) { cardBloom = true; transAt = now(); requestLayout() }; invalidate() }
     var transNote: String? = null
         set(v) { field = v; requestLayout(); invalidate() }
     var transFrom: String? = null
@@ -1575,15 +1605,11 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
             return
         }
         if (items.isEmpty()) {
-            // soft shimmer while the chat is read
-            val sh = ((now() % 1400L) / 1400f)
-            for (k in 0 until 2) {
-                val y = dp(40f) + k * dp(18f)
-                val wBar = (R - L) * (if (k == 0) 0.7f else 0.45f)
-                fill.color = t.mod; c.drawRoundRect(L + dp(6f), y, L + dp(6f) + wBar, y + dp(10f), dp(5f), dp(5f), fill)
-                fill.color = t.text.alpha(30)
-                val sx = L + dp(6f) + (wBar + dp(60f)) * sh - dp(60f)
-                c.save(); c.clipRect(L + dp(6f), y, L + dp(6f) + wBar, y + dp(10f)); c.drawRect(sx, y, sx + dp(60f), y + dp(10f), fill); c.restore()
+            // Gemini's four listening dots while the chat is read
+            for (k in 0 until 4) {
+                val u = if (Raster.moves()) kotlin.math.sin(now() / 190.0 - k * 0.8).toFloat() else 0f
+                fill.color = t.lite.alpha((190 + 60 * u).toInt())
+                c.drawCircle(L + dp(12f) + k * dp(13f), dp(52f) - dp(4f) * u, dp(3.6f), fill)
             }
             animating = true
             return
@@ -1688,10 +1714,10 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
 
     /** Komponera: while set, the strip is a prompt field and typing goes into it. */
     var composeText: String? = null
-        set(v) { field = v; stripAt = now(); invalidate() }
+        set(v) { if (field == null && v != null) composeBloom = true; field = v; stripAt = now(); invalidate() }
     fun closeGemini() { mode = Mode.LETTERS; l.onModeChanged() }
-    /** Your word was just corrected: a few sparks gather in the middle of the field, so you notice and can undo. */
-    fun fixed() { light.burst((fieldL + fieldR) / 2, stripH / 2 + cardH(), 7, dp(34f), inward = true); invalidate() }
+    /** Your word was just corrected: the field's edge lights up, so you notice and can undo. */
+    fun fixed() { light.bloom(RectF(fieldL, stripPad + cardH(), fieldR, stripH - stripPad + cardH()), stripH / 2 - stripPad, 0.75f, 8f); invalidate() }
     internal fun requestFrame() = postInvalidateOnAnimation()
     internal val listener get() = l
 
@@ -2166,7 +2192,7 @@ class KeyboardView(ctx: Context, private val l: Listener) : View(ctx) {
         }
         if (s.startsWith("t:")) {
             when (s.substring(2)) {
-                "gem" -> { light.burst(kbL + side + stripH / 2, stripH / 2 + cardH(), 14, dp(58f)); light.flare(1f, 1200); l.onGemini() }
+                "gem" -> { light.flare(1f, 1200); l.onGemini() }
                 "mood" -> openEmoji()
                 "clip" -> openClip()
                 "vol" -> { soundPanel = true; panelAt = now(); invalidate() }
@@ -2248,9 +2274,9 @@ internal class GeminiPanel(private val v: KeyboardView) {
     private fun go(p: Phase) {
         if (p == Phase.LANG) backTo = if (phase == Phase.FIX || phase == Phase.RESULT) phase else Phase.CHOOSE
         phase = p; phaseAt = now(); scroll = 0f
-        if (p == Phase.RESULT || p == Phase.REPLIES) {   // the answer arrives: a flash from below, sparks gather into the card
+        if (p == Phase.RESULT || p == Phase.REPLIES) {   // the answer arrives: a flash from below, and the card's edge lights up
             v.light.flare(1f, 1400)
-            v.light.burst(v.width / 2f, v.keysTop + v.keysH * 0.4f, 16, dp(130f), inward = true)
+            v.light.bloom(v.panelBox(), dp(24f))
             v.listener.feedback(true)
         }
         v.invalidate()
@@ -2320,15 +2346,22 @@ internal class GeminiPanel(private val v: KeyboardView) {
             Phase.LANG -> langChips(c, t, box)
             Phase.LOADING -> {
                 card(c, t, box, 1f)
-                val shimmerX = (now() % 1300) / 1300f
+                v.light.work(v.panelBox())
+                // where the text will be: still bars that the wave of light passes over
                 for (i in 0 until 4) {
                     val lw = box.width() - dp(32f) - (if (i == 3) box.width() * 0.35f else 0f)
-                    val r = RectF(box.left + dp(16f), box.top + dp(22f) + i * dp(26f), box.left + dp(16f) + lw, box.top + dp(36f) + i * dp(26f))
-                    v.fill.shader = LinearGradient(box.left + (shimmerX * 2 - 0.6f) * box.width(), 0f, box.left + (shimmerX * 2 - 0.1f) * box.width(), 0f,
-                        intArrayOf(t.sel.alpha(90), t.lightMid.alpha(190), t.lightHi.alpha(200), t.sel.alpha(90)), null, Shader.TileMode.CLAMP)
-                    c.drawRoundRect(r, dp(7f), dp(7f), v.fill)
+                    val r = RectF(box.left + dp(16f), box.top + dp(22f) + i * dp(24f), box.left + dp(16f) + lw, box.top + dp(34f) + i * dp(24f))
+                    v.fill.color = t.sel.alpha((110 * pp).toInt())
+                    c.drawRoundRect(r, dp(6f), dp(6f), v.fill)
+                    v.light.dots(c, r, dp(6f))
                 }
-                v.fill.shader = null
+                // while Gemini works the main button is a white stop button
+                val cy = box.bottom - dp(34f)
+                v.fill.color = (if (t.day > 0.5f) t.text else Color.WHITE).alpha(((if (pressed == "b:stop") 190 else 255) * pp).toInt())
+                c.drawCircle(box.centerX(), cy, dp(22f), v.fill)
+                v.fill.color = (if (t.day > 0.5f) Color.WHITE else t.bottom).alpha((255 * pp).toInt())
+                c.drawRoundRect(box.centerX() - dp(6.5f), cy - dp(6.5f), box.centerX() + dp(6.5f), cy + dp(6.5f), dp(3f), dp(3f), v.fill)
+                hits += "b:stop" to RectF(box.centerX() - dp(30f), cy - dp(30f), box.centerX() + dp(30f), cy + dp(30f))
             }
             Phase.RESULT -> {
                 val btnH = dp(48f)
@@ -2684,7 +2717,7 @@ internal class GeminiPanel(private val v: KeyboardView) {
         val l = v.listener
         when {
             id == "close" || id == "b:back" && phase != Phase.ERROR -> v.playExit { v.closeGemini() }
-            id == "b:back" -> go(Phase.CHOOSE)
+            id == "b:back" || id == "b:stop" -> go(Phase.CHOOSE)
             id == "title" && phase == Phase.CHOOSE -> { langForScreen = true; go(Phase.LANG) }
             id.startsWith("src:") -> { src = id.substring(4).toInt(); go(Phase.SCAN) }
             id == "a:screen" || id == "b:screen" -> { v.closeGemini(); l.geminiScreen() }

@@ -9,11 +9,9 @@ import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.SystemClock
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.sin
+import kotlin.math.max
 
 /**
  * The light under the glass. One light field is shared by everything on the keyboard: the sheet shows it
@@ -25,11 +23,9 @@ import kotlin.math.sin
 internal class Light(private val d: Float) {
     private class Point(var x: Float, var y: Float, val r: Float, val power: Float, val t0: Long) { var up = 0L; var drop = false }
     private class Wave(val x: Float, val y: Float, val t0: Long, val power: Float)
-    private class Bit(val x: Float, val y: Float, val vx: Float, val vy: Float, val size: Float, val col: Int, val star: Boolean, val spin: Float, val t0: Long, val life: Int, val inward: Boolean)
 
     private val points = ArrayList<Point>()
     private val waves = ArrayList<Wave>()
-    private val bits = ArrayList<Bit>()
     private var last = 0L
 
     /** 0..1: how strongly Gemini's light stays on from below. Only above zero while something is going on. */
@@ -65,19 +61,7 @@ internal class Light(private val d: Float) {
     fun wave(x: Float, y: Float, power: Float = 1f) { if (waves.size > 2) waves.removeAt(0); waves += Wave(x, y, now(), power * (0.35f + 0.65f * strength)) }
     fun lamp(x: Float, y: Float, on: Float) { lampX = x; lampY = y; lampOn = on }
 
-    /** Gemini's small squares and four-point stars. [inward]: they gather at the point instead of leaving it. */
-    fun burst(x: Float, y: Float, n: Int, reach: Float, inward: Boolean = false) {
-        val rnd = java.util.Random()
-        val cols = intArrayOf(0xFF4285F4.toInt(), 0xFF8AB4F8.toInt(), 0xFF9B72CB.toInt(), 0xFFD96570.toInt())
-        repeat(n) { i ->
-            val a = (i + rnd.nextFloat() * 0.8f) / n * 2f * PI.toFloat()
-            val v = reach * (0.45f + 0.55f * rnd.nextFloat())
-            bits += Bit(x, y, cos(a) * v, sin(a) * v, (2.4f + 3.2f * rnd.nextFloat()) * d, cols[rnd.nextInt(cols.size)], i % 2 == 0,
-                (rnd.nextFloat() - 0.5f) * 220f, now() + rnd.nextInt(70), 480 + rnd.nextInt(240), inward)
-        }
-    }
-
-    fun reset() { points.clear(); held.clear(); waves.clear(); bits.clear(); flareAt = 0L; lampOn = 0f; last = 0L }
+    fun reset() { points.clear(); held.clear(); waves.clear(); blooms.clear(); stopWork(); flareAt = 0L; lampOn = 0f; last = 0L }
 
     private val pts = FloatArray(MAX * 4)
     private val wvs = FloatArray(3 * 4)
@@ -126,10 +110,10 @@ internal class Light(private val d: Float) {
             val p = (t - q.t0) / 900f; busy = true
             wvs[w++] = q.x; wvs[w++] = q.y; wvs[w++] = (1f - (1f - p) * (1f - p)) * 520f * d; wvs[w++] = q.power * (1f - smooth(p))
         }
-        bits.removeAll { t - it.t0 > it.life }
-        if (bits.isNotEmpty()) busy = true
+        if (stepRaster(t)) busy = true
         return busy
     }
+    val lively get() = blooms.isNotEmpty()
     var level = 0f; private set
 
     // ---- drawing ------------------------------------------------------------------------------
@@ -139,7 +123,7 @@ internal class Light(private val d: Float) {
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private var rimOk = false
 
-    private fun make(src: String): RuntimeShader? = try { RuntimeShader(src) } catch (e: Throwable) { error = e; null }
+    private fun make(src: String) = Raster.make(src)
 
     private fun f(s: RuntimeShader, n: String, vararg v: Float) = s.setFloatUniform(n, v)
     private fun set(s: RuntimeShader, t: KbTheme, w: Float, h: Float, oy: Float) {
@@ -187,26 +171,71 @@ internal class Light(private val d: Float) {
         c.drawPath(p, rimPaint)
     }
 
-    private val bitPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val star = Path()
-    fun drawBits(c: Canvas) {
-        val t = now()
-        for (b in bits) {
-            if (t < b.t0) continue
-            val p = (t - b.t0).toFloat() / b.life
-            val o = 1f - (1f - p) * (1f - p) * (1f - p)
-            val k = if (b.inward) 1f - p * p * (3f - 2f * p) else o
-            val a = if (b.inward) smooth(p / 0.25f) * (1f - smooth((p - 0.8f) / 0.2f)) else 1f - smooth((p - 0.35f) / 0.65f)
-            val s = b.size * (if (b.inward) 0.5f + 0.5f * k else 1f - 0.5f * p)
-            bitPaint.color = b.col.alpha((255 * a).toInt())
-            c.save(); c.translate(b.x + b.vx * k, b.y + b.vy * k); c.rotate(b.spin * p)
-            if (b.star) {
-                val q = s * 1.5f; val n = q * 0.16f
-                star.rewind(); star.moveTo(0f, -q); star.quadTo(n, -n, q, 0f); star.quadTo(n, n, 0f, q); star.quadTo(-n, n, -q, 0f); star.quadTo(-n, -n, 0f, -q); star.close()
-                c.drawPath(star, bitPaint)
-            } else c.drawRoundRect(-s / 2, -s / 2, s / 2, s / 2, s * 0.22f, s * 0.22f, bitPaint)
-            c.restore()
+    // ---- the light raster (see Raster) -----------------------------------------------------------
+    private class Bloom(val cx: Float, val cy: Float, val hw: Float, val hh: Float, val rad: Float, val power: Float, val inner: Float, val closing: Boolean, val t0: Long)
+    private val blooms = ArrayList<Bloom>()
+    /** Something opened (or closes): the dots around its edge light up. [r] in sheet pixels, [inner] = reach inward in dp. */
+    fun bloom(r: RectF, rad: Float, power: Float = 1f, inner: Float = 16f, closing: Boolean = false) {
+        if (!Raster.moves()) return
+        if (blooms.size > 2) blooms.removeAt(0)
+        blooms += Bloom(r.centerX() / d, r.centerY() / d, r.width() / 2 / d, r.height() / 2 / d, rad / d, power, inner, closing, now())
+    }
+    private var workAt = 0L
+    private var workSeen = false
+    private var calm = 1f
+    private var lastWave = -1L
+    private val card = FloatArray(4)
+    /** Called every frame while Gemini works on the card [r]. When the calls stop, the wave under way still runs to its end. */
+    fun work(r: RectF) {
+        if (!Raster.moves()) return
+        workSeen = true; lastWave = -1L
+        if (workAt == 0L) workAt = now()
+        card[0] = r.left / d; card[1] = r.top / d; card[2] = max(1f, r.width() / d); card[3] = max(1f, r.height() / d)
+    }
+    fun stopWork() { workAt = 0L; workSeen = false; lastWave = -1L }
+
+    private val box = FloatArray(12)
+    private val litE = FloatArray(12)
+    private var front = 0f; private var energy = 0f
+    private var dotsOn = false
+    private fun stepRaster(t: Long): Boolean {
+        blooms.removeAll { t - it.t0 >= (if (it.closing) Raster.CLOSE else Raster.OPEN) }
+        litE.fill(0f)
+        blooms.forEachIndexed { i, b ->
+            val k = i * 4
+            box[k] = b.cx; box[k + 1] = b.cy; box[k + 2] = b.hw; box[k + 3] = b.hh
+            litE[k] = b.rad; litE[k + 1] = Raster.bloom(t - b.t0, b.closing) * b.power; litE[k + 2] = b.inner
         }
+        energy = 0f
+        if (workAt != 0L) {
+            val n = (t - workAt) / Raster.CYCLE; val ms = (t - workAt) % Raster.CYCLE
+            if (!workSeen && lastWave < 0) lastWave = n
+            if (!workSeen && (n > lastWave || ms >= Raster.WAVE)) stopWork()
+            else { front = Raster.front(ms, n % 2 == 1L); energy = Raster.energy(ms) * calm }
+        }
+        calm = if (workSeen || workAt == 0L) 1f else max(0.4f, calm - 0.05f)   // the answer is on its way in: leave room for its text
+        workSeen = false
+        dotsOn = blooms.isNotEmpty() || energy > 0f
+        return blooms.isNotEmpty() || workAt != 0L
+    }
+    private val dotShader by lazy { make(Raster.GLASS) }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    /** [oy] as in [prepareRim]. Call before [dots]. */
+    fun prepareDots(t: KbTheme, oy: Float) {
+        if (!dotsOn) return
+        val s = dotShader ?: run { dotsOn = false; return }
+        f(s, "dens", d); f(s, "oy", oy); f(s, "time", (now() % 600000L) / 1000f)
+        s.setFloatUniform("box", box); s.setFloatUniform("lit", litE); s.setFloatUniform("card", card)
+        f(s, "wave", front, energy)
+        f(s, "ca", Color.red(t.dotA) / 255f, Color.green(t.dotA) / 255f, Color.blue(t.dotA) / 255f)
+        f(s, "cb", Color.red(t.dotB) / 255f, Color.green(t.dotB) / 255f, Color.blue(t.dotB) / 255f)
+        dotPaint.shader = s
+    }
+    /** The raster on one glass shape: call after its fill and before its text, so dots never lie on letters. */
+    fun dots(c: Canvas, r: RectF, rad: Float, a: Float = 1f) {
+        if (!dotsOn || a <= 0.01f) return
+        dotPaint.alpha = (255 * a).toInt().coerceIn(0, 255)
+        c.drawRoundRect(r, rad, rad, dotPaint)
     }
 
     companion object {
